@@ -79,7 +79,7 @@ def create_app(directory=None, watcher=None):
 
     @app.post('/api/repos')
     def add_repo():
-        return jsonify(watcher.add_repo(body(('url','mode','branch','interval_minutes')))),201
+        return jsonify(watcher.add_repo(body(('url','mode','branch','interval_minutes','tracking','include_prereleases')))),201
 
     @app.post('/api/repos/branches')
     def branch_choices():
@@ -87,7 +87,7 @@ def create_app(directory=None, watcher=None):
 
     @app.patch('/api/repos/<int:repo_id>')
     def update_repo(repo_id):
-        watcher.update_repo(repo_id,body(('mode','branch','interval_minutes','enabled','revision')))
+        watcher.update_repo(repo_id,body(('mode','branch','interval_minutes','enabled','revision','tracking','include_prereleases')))
         return jsonify(ok=True)
 
     @app.delete('/api/repos/<int:repo_id>')

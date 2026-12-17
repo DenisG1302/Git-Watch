@@ -7,7 +7,9 @@ from urllib.parse import quote
 from .clients import InputError, RemoteError, parse_repo, validate_repo
 
 MAIN_KEYBOARD = [['➕ Добавить репозиторий'], ['📊 Статус', '↻ Проверить']]
-MODE_KEYBOARD = [['Все ветки', 'Основная ветка'], ['Выбрать ветку'], ['Отмена']]
+MODE_KEYBOARD = [['Только коммиты', 'Только релизы'], ['Коммиты и релизы'], ['Отмена']]
+BRANCH_MODE_KEYBOARD = [['Все ветки', 'Основная ветка'], ['Выбрать ветку'], ['Отмена']]
+RELEASE_KEYBOARD = [['Только стабильные'], ['Включить предварительные'], ['Отмена']]
 INTERVAL_KEYBOARD = [['1 мин', '5 мин', '15 мин'], ['30 мин', '60 мин'], ['Отмена']]
 FLOW_KEY = 'telegram_add_repo'
 FLOW_TTL = 30 * 60
@@ -39,6 +41,10 @@ class RepositoryDialogue:
         stage = flow.get('stage')
         if stage == 'mode':
             return MODE_KEYBOARD
+        if stage == 'branches':
+            return BRANCH_MODE_KEYBOARD
+        if stage == 'prereleases':
+            return RELEASE_KEYBOARD
         if stage == 'interval':
             return INTERVAL_KEYBOARD
         if stage == 'branch':
@@ -83,7 +89,9 @@ class RepositoryDialogue:
             branch_prompt = 'Список веток пока недоступен. Нажми «↻ Обновить ветки», чтобы повторить загрузку.'
         messages = {
             'url': '<b>Добавить репозиторий</b>\nПришли ссылку на GitHub или <code>owner/repository</code>.',
-            'mode': f'<b>{name}</b>\nКакие ветки проверять?',
+            'mode': f'<b>{name}</b>\nЧто отслеживать?',
+            'branches': f'<b>{name}</b>\nКакие ветки проверять?',
+            'prereleases': f'<b>{name}</b>\nПрисылать предварительные релизы (например, бета и RC)?',
             'branch': f'<b>{name}</b>\n{branch_prompt}',
             'interval': f'<b>{name}</b>\nКак часто проверять? Выбери интервал или пришли целое число минут от 1 до 1440.',
         }
@@ -142,19 +150,33 @@ class RepositoryDialogue:
         try:
             if flow['stage'] == 'url':
                 self.accept_url(flow, text)
-            elif flow['stage'] == 'mode':
+            elif flow['stage'] == 'prereleases':
+                if text not in ('Только стабильные', 'Включить предварительные'):
+                    raise InputError('Выбери тип релизов кнопкой ниже.')
+                flow.update(include_prereleases=text == 'Включить предварительные',
+                            stage='interval' if flow['tracking'] == 'releases' else 'branches')
+                self.save(flow)
+            elif flow['stage'] == 'mode' and text in ('Только коммиты', 'Только релизы', 'Коммиты и релизы'):
+                tracking = {'Только коммиты':'commits', 'Только релизы':'releases', 'Коммиты и релизы':'both'}[text]
+                flow.update(tracking=tracking, mode='all', branch='', include_prereleases=False,
+                            stage='branches' if tracking == 'commits' else 'prereleases')
+                self.save(flow)
+            elif flow['stage'] in ('mode', 'branches'):
+                # Existing keyboards and saved conversations can still select a branch directly.
                 modes = {'все ветки':'all', 'все':'all', 'all':'all',
                          'основная ветка':'default', 'основная':'default', 'default':'default',
                          'выбрать ветку':'branch', 'указать ветку':'branch', 'branch':'branch'}
                 mode = modes.get(text.lower())
                 if not mode:
+                    if flow['stage'] == 'mode':
+                        raise InputError('Выбери коммиты, релизы или оба варианта.')
                     raise InputError('Выбери «Все ветки», «Основная ветка» или «Выбрать ветку».')
                 flow.update(mode=mode, branch='', stage='branch' if mode == 'branch' else 'interval')
                 flow.pop('branches', None)
                 self.save(flow)
             elif flow['stage'] == 'branch':
                 if text == '← К выбору режима':
-                    flow['stage'] = 'mode'
+                    flow['stage'] = 'branches' if 'tracking' in flow else 'mode'
                 elif text == '↻ Обновить ветки':
                     self.fetch_branches(flow)
                 elif text in ('‹ Назад', 'Далее ›'):
@@ -176,13 +198,18 @@ class RepositoryDialogue:
                     raise InputError('Пришли целое число минут от 1 до 1440, например 5, или выбери кнопку.')
                 minutes = int(match[1])
                 result = self.w.add_repo({'url':flow['url'], 'mode':flow['mode'],
+                                          'tracking':flow.get('tracking', 'commits'),
+                                          'include_prereleases':flow.get('include_prereleases', False),
                                           'branch':flow.get('branch', ''), 'interval_minutes':minutes})
                 repo = self.w.store.repo(result['id'])
                 flow.update(stage='done', completed_update=update.get('update_id'), repo_id=result['id'])
                 self.save(flow)
                 mode = {'all':'Все ветки', 'default':'Основная ветка', 'branch':repo['branch']}[repo['mode']]
+                scope = '' if repo['tracking'] == 'releases' else '\nВетки: ' + html.escape(mode)
+                if repo['tracking'] != 'commits':
+                    scope += '\nРелизы: ' + ('включая предварительные' if repo['include_prereleases'] else 'только стабильные')
                 completed_reply = ('<b>Репозиторий добавлен</b>\n' + html.escape(repo['full_name'])
-                    + '\nВетки: ' + html.escape(mode) + f'\nИнтервал: {minutes} мин'
+                    + scope + f'\nИнтервал: {minutes} мин'
                     + '\n\nУже доступен на сайте. Первый опрос запомнит текущее состояние; затем начнут приходить новые изменения.')
         except (InputError, RemoteError) as exc:
             # Keep the current step so an invalid value or temporary outage can be retried.

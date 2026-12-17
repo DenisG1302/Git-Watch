@@ -13,7 +13,7 @@ const intervalLabel=minutes=>minutes%60===0?t('hours',{count:minutes/60}):t('min
 let state=null,refreshBusy=false,refreshQueued=false,toastTimer,settingsRevision=0,editingRepo=null,deleteId=null;
 let branchTimer=null,branchWanted='',repoSaving=false;
 const emptyRepos=$('#repo-list').innerHTML,emptyEvents=$('#events-list').innerHTML;
-const kinds={push:'push',rewrite:'rewrite',branch_created:'branchCreated',branch_deleted:'branchDeleted'};
+const kinds={push:'push',rewrite:'rewrite',branch_created:'branchCreated',branch_deleted:'branchDeleted',release:'release',prerelease:'prerelease'};
 const deliveries={pending:['queued','warning'],sent:['sent','good'],disabled:['telegramDisabled',''],skipped:['skipped','']};
 async function api(path,method='GET',body){
   let response;
@@ -30,6 +30,35 @@ async function submit(form,action){
   try{await action();await refresh();}catch(error){errorIn(form,error);}finally{buttons.forEach(b=>b.disabled=false);}
 }
 function nextCheck(repo){if(!repo.enabled)return t('paused');if(repo.checking)return t('checkingGithub');const retry=Math.max(repo.next_check,state.github.retry_at||0);const seconds=Math.ceil(retry-state.now);return seconds<=0?t('checkQueued'):seconds<60?t('inSeconds',{count:seconds}):t('inMinutes',{count:Math.ceil(seconds/60)});}
+function trackingLabel(repo,branchLabel){
+  const parts=[];
+  if(repo.tracking!=='releases')parts.push('⑂ '+branchLabel);
+  if(repo.tracking && repo.tracking!=='commits'){
+    const label=t(repo.include_prereleases?'previews':'stable');
+    parts.push(label+(repo.latest_tag?' · '+repo.latest_tag:''));
+  }
+  return parts.map(part=>'<span class="branch-count">'+esc(part)+'</span>').join('');
+}
+function eventRow(event){
+  const delivery=deliveries[event.delivery]||['',''];
+  const release=event.kind==='release'||event.kind==='prerelease';
+  const icon=release?'↑':event.kind==='branch_deleted'?'−':'⑂';
+  const info=release?'<code>'+esc(event.tag)+'</code>':'⑂ '+esc(event.branch)
+    +(event.sha?' · <code>'+esc(event.sha.slice(0,8))+'</code>':'')
+    +(event.commit_count!==null?' · '+esc(t('commits',{count:event.commit_count})):'');
+  let details='<div class="event-detail">'+info+'</div>';
+  if(event.summary)details+='<div class="event-detail'+(release?' release-notes':'')+'">'+esc(event.summary)+'</div>';
+  if(release && event.downloads?.length){
+    const links=event.downloads.map(asset=>'<a href="'+esc(asset.url)+'" target="_blank" rel="noopener noreferrer">'+esc(asset.name)+'</a>');
+    details+='<div class="event-detail release-downloads">'+esc(t('downloads'))+' '+links.join('')+'</div>';
+  }
+  if(event.error)details+='<div class="event-detail">'+esc(event.error)+'</div>';
+  return '<article class="event-row"><span class="event-icon" aria-hidden="true">'+icon+'</span>'
+    +'<div><div class="event-title">'+esc(t(kinds[event.kind]||'changes'))+' · <a href="'+esc(event.url)
+    +'" target="_blank" rel="noopener noreferrer">'+esc(event.full_name)+'</a></div>'+details+'</div>'
+    +'<div class="event-time"><time>'+shortTime(event.created)+'</time><span class="badge '+delivery[1]+'">'
+    +(delivery[0]?esc(t(delivery[0])):'—')+'</span></div></article>';
+}
 function render(){
   $('#stat-active').textContent=state.stats.active;$('#stat-events').textContent=state.stats.events;$('#stat-pending').textContent=state.stats.pending;
   $('#repo-count').textContent=state.repos.length;$('#check-all').disabled=!state.stats.active;
@@ -38,7 +67,7 @@ function render(){
     const [owner,...rest]=repo.full_name.split('/');
     const branches=Object.keys(repo.heads||{});const mode=repo.mode==='all'?`${t('allBranches')}${repo.initialized?' · '+branches.length:''}`:repo.mode==='default'?`${t('defaultBranch')}${branches[0]?' · '+branches[0]:''}`:repo.branch;
     const badge=!repo.enabled?[t('paused'),'']:repo.checking?[t('checking'),'']:repo.last_error?[t('needsAttention'),'bad']:repo.initialized?[t('watchingBadge'),'good']:[t('firstCheck'),'warning'];
-    return `<article class="repo-row"><div class="repo-top"><div><a class="repo-title" href="${esc(repo.url)}" target="_blank" rel="noopener noreferrer"><span class="repo-owner">${esc(owner)} / </span>${esc(rest.join('/'))}</a><div class="repo-meta"><span class="branch-count">⑂ ${esc(mode)}</span><span>${esc(t('every',{interval:intervalLabel(repo.interval_minutes)}))}</span></div></div><div class="repo-controls"><button class="icon-button" data-action="check" data-id="${repo.id}" title="${esc(t('checkNow'))}" aria-label="${esc(t('checkRepo',{name:repo.full_name}))}" ${!repo.enabled?'disabled':''}>↻</button><button class="icon-button" data-action="toggle" data-id="${repo.id}" title="${repo.enabled?t('pause'):t('resume')}" aria-label="${repo.enabled?t('pause'):t('resume')} ${esc(repo.full_name)}">${repo.enabled?'Ⅱ':'▷'}</button><button class="icon-button" data-action="edit" data-id="${repo.id}" title="${esc(t('settings'))}" aria-label="${esc(t('repoSettings',{name:repo.full_name}))}">⚙</button><button class="icon-button" data-action="delete" data-id="${repo.id}" title="${esc(t('remove'))}" aria-label="${esc(t('removeRepo',{name:repo.full_name}))}">×</button></div></div>${repo.last_error?`<div class="repo-message">${esc(repo.last_error)}</div>`:''}<div class="repo-bottom"><span class="badge ${badge[1]}">${badge[0]}</span><span title="${esc(t('lastChecked',{time:shortTime(repo.last_checked)}))}">${esc(nextCheck(repo))} · ${shortTime(repo.last_checked)}</span></div></article>`;
+    return `<article class="repo-row"><div class="repo-top"><div><a class="repo-title" href="${esc(repo.url)}" target="_blank" rel="noopener noreferrer"><span class="repo-owner">${esc(owner)} / </span>${esc(rest.join('/'))}</a><div class="repo-meta">${trackingLabel(repo,mode)}<span>${esc(t('every',{interval:intervalLabel(repo.interval_minutes)}))}</span></div></div><div class="repo-controls"><button class="icon-button" data-action="check" data-id="${repo.id}" title="${esc(t('checkNow'))}" aria-label="${esc(t('checkRepo',{name:repo.full_name}))}" ${!repo.enabled?'disabled':''}>↻</button><button class="icon-button" data-action="toggle" data-id="${repo.id}" title="${repo.enabled?t('pause'):t('resume')}" aria-label="${repo.enabled?t('pause'):t('resume')} ${esc(repo.full_name)}">${repo.enabled?'Ⅱ':'▷'}</button><button class="icon-button" data-action="edit" data-id="${repo.id}" title="${esc(t('settings'))}" aria-label="${esc(t('repoSettings',{name:repo.full_name}))}">⚙</button><button class="icon-button" data-action="delete" data-id="${repo.id}" title="${esc(t('remove'))}" aria-label="${esc(t('removeRepo',{name:repo.full_name}))}">×</button></div></div>${repo.last_error?`<div class="repo-message">${esc(repo.last_error)}</div>`:''}<div class="repo-bottom"><span class="badge ${badge[1]}">${badge[0]}</span><span title="${esc(t('lastChecked',{time:shortTime(repo.last_checked)}))}">${esc(nextCheck(repo))} · ${shortTime(repo.last_checked)}</span></div></article>`;
   }).join(''):translatedEmpty(emptyRepos);
   const tg=state.settings.telegram;
   $('#tg-badge').textContent=tg.error?t('connectionError'):tg.connected?t('connected'):tg.configured?t('waitingStart'):t('notConfigured');
@@ -47,7 +76,7 @@ function render(){
   if(tg.proxy_enabled)$('#tg-content').innerHTML+='<span class="badge">'+t('viaProxy')+'</span>';
   $('#tg-settings-button').textContent=tg.configured?t('botSettings'):t('connectTelegram');
   $('#bot-link').hidden=!tg.bot_username;$('#bot-link').href=tg.bot_username?`https://t.me/${encodeURIComponent(tg.bot_username)}?start=gitwatch`:'#';$('#tg-test').hidden=!tg.connected;
-  $('#events-list').innerHTML=state.events.length?state.events.map(event=>{const delivery=deliveries[event.delivery]||['',''];return `<article class="event-row"><span class="event-icon" aria-hidden="true">${event.kind==='branch_deleted'?'−':'⑂'}</span><div><div class="event-title">${esc(t(kinds[event.kind]||'changes'))} · <a href="${esc(event.url)}" target="_blank" rel="noopener noreferrer">${esc(event.full_name)}</a></div><div class="event-detail">⑂ ${esc(event.branch)}${event.sha?' · <code>'+esc(event.sha.slice(0,8))+'</code>':''}${event.commit_count!==null?' · '+esc(t('commits',{count:event.commit_count})):''}</div>${event.summary?'<div class="event-detail">'+esc(event.summary)+'</div>':''}${event.error?'<div class="event-detail">'+esc(event.error)+'</div>':''}</div><div class="event-time"><time>${shortTime(event.created)}</time><span class="badge ${delivery[1]}">${delivery[0]?esc(t(delivery[0])):'—'}</span></div></article>`;}).join(''):translatedEmpty(emptyEvents);
+  $('#events-list').innerHTML=state.events.length?state.events.map(eventRow).join(''):translatedEmpty(emptyEvents);
   $('#activity-note').textContent=state.events.length?t('historyLimit'):t('historyLocal');
   $('#updated').textContent=t('updated',{time:new Date(state.now*1000).toLocaleTimeString(i18n.locale)});
   const rate=state.github;$('#rate-info').textContent=rate.remaining>=0?t('rate',{remaining:rate.remaining,limit:rate.limit,time:shortTime(rate.reset)}):'';
@@ -70,7 +99,10 @@ async function refresh(){
 }
 function repoUrl(){return $('#repo-form').elements.url.value.trim().replace(/\/+$/,'');}
 function branchAvailability(data){
-  const form=$('#repo-form'),specific=form.elements.mode.value==='branch';
+  const form=$('#repo-form'),tracking=form.elements.tracking.value;
+  const specific=tracking!=='releases'&&form.elements.mode.value==='branch';
+  $('#mode-field').hidden=tracking==='releases';
+  $('#prerelease-field').hidden=tracking==='commits';
   $('#branch-field').hidden=!specific;form.elements.branch.required=specific;
   $('#save-repo').disabled=repoSaving||(specific&&(data.loading||!data.loaded||!form.elements.branch.value));
   $('#refresh-branches').disabled=repoSaving||data.loading||!repoUrl();
@@ -94,6 +126,8 @@ function renderBranchChoices(data){
 const branchLoader=new GitWatchBranchLoader(url=>api('/api/repos/branches','POST',{url}),renderBranchChoices,{invalid:()=>t('branchReadError'),failed:()=>t('branchLoadError')});
 function requestBranches(force=false){
   clearTimeout(branchTimer);const url=repoUrl();
+  const fields=$('#repo-form').elements;
+  if(fields.tracking.value==='releases'||fields.mode.value!=='branch')return;
   if(!/^(?:https:\/\/github\.com\/|github\.com\/)?[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/.test(url))return;
   if(!force&&branchLoader.state.url===url&&(branchLoader.state.loading||branchLoader.state.loaded))return;
   branchLoader.load(url);
@@ -102,6 +136,8 @@ function openRepo(repo=null){
   const form=$('#repo-form');form.reset();editingRepo=repo?{...repo}:null;errorIn(form,null);
   $('#repo-dialog-title').textContent=repo?t('repoEdit'):t('repoAdd');
   form.elements.url.disabled=!!repo;form.elements.url.value=repo?.url||'';form.elements.mode.value=repo?.mode||'all';branchWanted=repo?.branch||'';form.elements.interval_minutes.value=repo?.interval_minutes||5;
+  form.elements.tracking.value=repo?.tracking||'commits';
+  form.elements.include_prereleases.checked=!!repo?.include_prereleases;
   branchLoader.reset(repoUrl());$('#repo-dialog').showModal();requestBranches();
 }
 function openSettings(){
@@ -129,12 +165,40 @@ document.addEventListener('click',async event=>{
   }catch(error){toast(error.message,true);}finally{button.disabled=false;}
 });
 $('#repo-form [name=mode]').addEventListener('change',()=>{branchAvailability(branchLoader.state);requestBranches();});
+$('#repo-form [name=tracking]').addEventListener('change',()=>{branchAvailability(branchLoader.state);requestBranches();});
 $('#repo-form [name=url]').addEventListener('input',()=>{clearTimeout(branchTimer);branchWanted='';branchLoader.reset(repoUrl());branchTimer=setTimeout(requestBranches,650);});
 $('#repo-form [name=url]').addEventListener('change',()=>requestBranches());
 $('#repo-form [name=branch]').addEventListener('change',event=>{branchWanted=event.target.value;branchAvailability(branchLoader.state);});
 $('#refresh-branches').addEventListener('click',()=>requestBranches(true));
 $('#repo-dialog').addEventListener('close',()=>{clearTimeout(branchTimer);branchLoader.reset();});
-$('#repo-form').addEventListener('submit',async event=>{event.preventDefault();const form=event.currentTarget;repoSaving=true;await submit(form,async()=>{const data={mode:form.elements.mode.value,branch:form.elements.branch.value,interval_minutes:Number(form.elements.interval_minutes.value)};if(data.mode==='branch'&&(!branchLoader.state.loaded||branchLoader.state.loading||!data.branch))throw new Error(t('waitBranches'));if(editingRepo){data.revision=editingRepo.revision;await api(`/api/repos/${editingRepo.id}`,'PATCH',data);}else{data.url=form.elements.url.value;await api('/api/repos','POST',data);}$('#repo-dialog').close();toast(editingRepo?t('settingsSaved'):t('repoAdded'));});repoSaving=false;branchAvailability(branchLoader.state);});
+$('#repo-form').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const form=event.currentTarget,fields=form.elements;
+  repoSaving=true;
+  await submit(form,async()=>{
+    const tracking=fields.tracking.value;
+    const data={tracking,include_prereleases:tracking!=='commits'&&fields.include_prereleases.checked,
+      interval_minutes:Number(fields.interval_minutes.value)};
+    if(tracking!=='releases'){
+      data.mode=fields.mode.value;
+      data.branch=fields.branch.value;
+      if(data.mode==='branch'&&(!branchLoader.state.loaded||branchLoader.state.loading||!data.branch)){
+        throw new Error(t('waitBranches'));
+      }
+    }
+    if(editingRepo){
+      data.revision=editingRepo.revision;
+      await api('/api/repos/'+editingRepo.id,'PATCH',data);
+    }else{
+      data.url=fields.url.value;
+      await api('/api/repos','POST',data);
+    }
+    $('#repo-dialog').close();
+    toast(editingRepo?t('settingsSaved'):t('repoAdded'));
+  });
+  repoSaving=false;
+  branchAvailability(branchLoader.state);
+});
 $('#telegram-form').addEventListener('submit',event=>{event.preventDefault();const form=event.currentTarget;submit(form,async()=>{await api('/api/telegram','PUT',{token:form.elements.token.value.trim(),username:form.elements.username.value.trim(),revision:settingsRevision});form.elements.token.value='';$('#settings-dialog').close();toast(t('telegramSaved'));});});
 $('#github-form').addEventListener('submit',event=>{event.preventDefault();const form=event.currentTarget;submit(form,async()=>{if(!form.elements.token.value.trim())throw new Error(t('enterGithubToken'));await api('/api/github','PUT',{token:form.elements.token.value.trim(),revision:settingsRevision});form.elements.token.value='';$('#settings-dialog').close();toast(t('githubTokenSaved'));});});
 $('#confirm-form').addEventListener('submit',event=>{event.preventDefault();submit(event.currentTarget,async()=>{await api(`/api/repos/${deleteId}`,'DELETE');$('#confirm-dialog').close();toast(t('repoRemoved'));});});

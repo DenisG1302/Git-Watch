@@ -8,7 +8,7 @@
 
 ---
 
-Watch GitHub repositories and get Telegram notifications when branches change. Choose the branches and polling interval for each repository; Git Watch keeps checking while your browser is closed.
+Get Telegram notifications for commits, GitHub releases or both. Git Watch checks each repository on its own schedule, even when your browser is closed.
 
 ![Git Watch dashboard with monitored repositories, Telegram status and recent changes](assets/screenshots/en/dashboard.png)
 
@@ -18,8 +18,8 @@ Watch GitHub repositories and get Telegram notifications when branches change. C
 
 | Feature | What it does |
 | --- | --- |
-| Flexible monitoring | Public or private repositories; all branches, the default branch or one selected branch |
-| Telegram notifications | Commit summaries and links, delivery retries, and repository setup with `/add` |
+| Commits | Watch all branches, the default branch or one selected branch |
+| Releases | Stable versions by default, optional pre-releases, release notes and download links |
 | Persistent history | SQLite storage, a 90-day event history and a queue that survives restarts |
 | Desktop and phone | Responsive dashboard, manual checks, pause controls and optional Telegram proxy |
 
@@ -52,11 +52,11 @@ The dashboard starts in your browser's language (English or Russian). Your selec
 
 1. In **Settings**, enter a dedicated [BotFather](https://t.me/BotFather) bot token and your Telegram username. Save, then send `/start` to your bot.
 2. Add a GitHub token if you need private repositories or a higher request limit. A fine-grained token needs **Contents: Read-only** for the selected repositories.
-3. Click **Add**, paste a repository URL, and choose branches and an interval. The first check establishes a baseline; notifications start with subsequent changes.
+3. Click **Add** or send `/add` to the bot. Enter the repository URL, choose what to watch and set the interval. Use **Releases only** to skip pushes. The first check saves existing versions silently.
 
 ## Screenshots
 
-| Choose a branch and interval | Connect Telegram and GitHub |
+| Choose what to watch | Connect Telegram and GitHub |
 | --- | --- |
 | [![Repository setup with a branch selected](assets/screenshots/en/repository-setup.png)](assets/screenshots/en/repository-setup.png) | [![Connection settings with empty token fields and demo account details](assets/screenshots/en/settings.png)](assets/screenshots/en/settings.png) |
 

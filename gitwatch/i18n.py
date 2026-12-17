@@ -1,6 +1,11 @@
 """Translate server-generated dashboard errors without changing stored/user content."""
 
 ENGLISH = {
+    'Выбери коммиты, релизы или оба варианта.': 'Choose commits, releases or both.',
+    'Укажи, отслеживать ли предварительные релизы.': 'Choose whether to include pre-releases.',
+    'GitHub вернул некорректный список релизов. Повторим проверку.': 'GitHub returned an invalid release list. The check will retry.',
+    'Не удалось получить все страницы релизов.': 'Could not retrieve all release pages.',
+    'Изменены настройки уведомлений.': 'Notification preferences changed.',
     'Укажи ссылку вида https://github.com/owner/repository.': 'Enter a URL like https://github.com/owner/repository.',
     'Нужна ссылка на сам репозиторий: https://github.com/owner/repository.': 'Enter the repository URL: https://github.com/owner/repository.',
     'Поддерживаются ссылки на репозитории github.com без дополнительных параметров.': 'Use a github.com repository URL without extra parameters.',

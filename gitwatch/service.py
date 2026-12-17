@@ -6,11 +6,16 @@ import sqlite3
 import threading
 import time
 from urllib.parse import quote
-from .clients import GitHub, InputError, RemoteError, Telegram, event_text, parse_repo, validate_repo
+from .clients import GitHub, InputError, RemoteError, Telegram, event_text, parse_repo, tracking_options, validate_repo
 from .store import Store
 from .telegram_repos import MAIN_KEYBOARD, RepositoryDialogue
 
 log = logging.getLogger('gitwatch')
+
+
+def initialized(repo):
+    return ((repo['tracking'] == 'releases' or bool(repo['initialized']))
+            and (repo['tracking'] == 'commits' or bool(repo['releases_initialized'])))
 
 
 class Watcher:
@@ -66,6 +71,11 @@ class Watcher:
             repo['heads'] = json.loads(repo['heads'])
             repo['checking'] = repo['id'] in self.checking
             repo['enabled'] = bool(repo['enabled'])
+            repo['include_prereleases'] = bool(repo['include_prereleases'])
+            repo['initialized'] = initialized(repo)
+        events = self.store.events()
+        for event in events:
+            event['downloads'] = json.loads(event['downloads'])
         with self.store.transaction() as db:
             pending = db.execute("SELECT count(*) FROM events WHERE delivery='pending'").fetchone()[0]
             recent = db.execute('SELECT count(*) FROM events WHERE created>?', (time.time()-86400,)).fetchone()[0]
@@ -76,7 +86,7 @@ class Watcher:
         return {
             'now':time.time(), 'started_at':self.started_at,
             'running':bool(self.threads) and all(t.is_alive() for t in self.threads),
-            'repos':repos, 'events':self.store.events(),
+            'repos':repos, 'events':events,
             'stats':{'active':sum(r['enabled'] for r in repos),'events':recent,'pending':pending},
             'settings':{'revision':settings['revision'], 'github_configured':bool(settings['github_token']),
                 'telegram':{'configured':bool(settings['telegram_token']), 'username':settings['username'],
@@ -97,6 +107,7 @@ class Watcher:
         return {'full_name':name, 'default_branch':default, 'branches':branches}
 
     def add_repo(self, body):
+        tracking, prereleases = tracking_options(body)
         name, mode, branch, interval = validate_repo(body)
         with self.store.transaction() as db:
             if db.execute('SELECT 1 FROM repos WHERE full_name=?',(name,)).fetchone():
@@ -105,11 +116,12 @@ class Watcher:
                 raise InputError('Можно отслеживать до 100 репозиториев.')
         meta = self.github.metadata(name)
         canonical = parse_repo(meta['full_name'])
-        if mode == 'branch':
+        if tracking != 'releases' and mode == 'branch':
             self.github.get('/repos/'+canonical+'/branches/'+quote(branch,safe=''))
         try:
             with self.store.transaction() as db:
-                cursor = db.execute('INSERT INTO repos (full_name,url,description,mode,branch,interval_minutes) VALUES (?,?,?,?,?,?)', (canonical,'https://github.com/'+canonical,str(meta.get('description') or '')[:500],mode,branch,interval))
+                cursor = db.execute('INSERT INTO repos (full_name,url,description,mode,branch,interval_minutes,tracking,include_prereleases) VALUES (?,?,?,?,?,?,?,?)',
+                    (canonical,'https://github.com/'+canonical,str(meta.get('description') or '')[:500],mode,branch,interval,tracking,prereleases))
                 repo_id = cursor.lastrowid
         except sqlite3.IntegrityError:
             raise InputError('Этот репозиторий уже добавлен.') from None
@@ -123,13 +135,31 @@ class Watcher:
                 raise InputError('Репозиторий уже удалён.')
             if body.get('revision') != old['revision']:
                 raise InputError('Настройки уже изменились. Обнови страницу и повтори.')
+            tracking, prereleases = tracking_options(body, old)
             _, mode, branch, interval = validate_repo({**old, **body, 'url':old['url']})
             enabled = body.get('enabled', bool(old['enabled']))
             if type(enabled) is not bool:
                 raise InputError('Некорректное состояние мониторинга.')
-            reset = mode != old['mode'] or branch != old['branch']
-            db.execute('UPDATE repos SET mode=?,branch=?,interval_minutes=?,enabled=?,heads=?,initialized=?,next_check=?,last_error=?,revision=revision+1 WHERE id=?',
-                (mode,branch,interval,int(enabled),'{}' if reset else old['heads'],0 if reset else old['initialized'],time.time(),'' if reset else old['last_error'],repo_id))
+            reset = (mode != old['mode'] or branch != old['branch']
+                     or tracking == 'releases' or old['tracking'] == 'releases')
+            reset_releases = tracking == 'commits' or old['tracking'] == 'commits'
+            changed = tracking != old['tracking'] or prereleases != old['include_prereleases']
+            if changed:
+                # Don't deliver queued pushes after switching to releases only (or vice versa).
+                db.execute("""UPDATE events SET delivery='skipped',error='Изменены настройки уведомлений.'
+                    WHERE repo_id=? AND delivery='pending' AND
+                    ((?='releases' AND kind NOT IN ('release','prerelease')) OR
+                     (?='commits' AND kind IN ('release','prerelease')) OR
+                     (?=0 AND kind='prerelease'))""", (repo_id, tracking, tracking, prereleases))
+            if reset_releases and old['tracking'] != 'commits':
+                db.execute('DELETE FROM seen_releases WHERE repo_id=?', (repo_id,))
+            db.execute("""UPDATE repos SET mode=?,branch=?,interval_minutes=?,enabled=?,heads=?,initialized=?,
+                tracking=?,include_prereleases=?,releases_initialized=?,latest_tag=?,next_check=?,last_error=?,
+                revision=revision+1 WHERE id=?""",
+                (mode,branch,interval,enabled,'{}' if reset else old['heads'],0 if reset else old['initialized'],
+                 tracking,prereleases,0 if reset_releases else old['releases_initialized'],
+                 '' if reset_releases or prereleases != old['include_prereleases'] else old['latest_tag'],
+                 time.time(),'' if reset or changed else old['last_error'],repo_id))
         self.wake.set()
 
     def remove_repo(self, repo_id):
@@ -159,44 +189,83 @@ class Watcher:
         if due:
             self.check_repo(due[0]['id'])
 
+    def _branch_changes(self, repo):
+        heads = self.github.heads(repo)
+        if not isinstance(heads,dict) or any(not isinstance(k,str) or not isinstance(v,str) or not re.fullmatch(r'[0-9a-f]{40,64}',v) for k,v in heads.items()):
+            raise RemoteError('GitHub вернул некорректные данные веток. Повторим проверку.')
+        old_heads = json.loads(repo['heads'])
+        changes = []
+        if repo['initialized']:
+            for branch in sorted(set(old_heads) | set(heads)):
+                old, new = old_heads.get(branch,''), heads.get(branch,'')
+                if old == new:
+                    continue
+                details = self.github.details(repo['full_name'],old,new) if new else {'summary':'','author':'','commit_count':None}
+                kind = 'branch_created' if not old else 'branch_deleted' if not new else details.get('kind','push')
+                url = repo['url']+'/compare/'+old+'...'+new if old and new else repo['url']+'/commit/'+new if new else repo['url']+'/branches'
+                changes.append({'branch':branch,'old_sha':old,'sha':new,'kind':kind,'url':url,**{k:details.get(k) for k in ('summary','author','commit_count')}})
+        return heads, changes
+
+    def _record_releases(self, db, repo, releases, changes):
+        latest = ''
+        for release in releases:
+            # Remember filtered pre-releases too. Enabling them must not replay old versions.
+            added = db.execute('INSERT OR IGNORE INTO seen_releases VALUES (?,?,?)',
+                               (repo['id'], release['release_id'], release['kind'])).rowcount
+            if release['kind'] == 'prerelease' and not repo['include_prereleases']:
+                continue
+            latest = release['tag']
+            if added and repo['releases_initialized']:
+                changes.append(release)
+        db.execute('UPDATE repos SET releases_initialized=1, latest_tag=? WHERE id=?', (latest, repo['id']))
+
     def check_repo(self, repo_id):
         if not self.check_lock.acquire(blocking=False):
             return
-        repo = self.store.repo(repo_id)
+        repo = None
         try:
+            repo = self.store.repo(repo_id)
             if not repo or not repo['enabled']:
                 return
             self.checking.add(repo_id)
-            heads = self.github.heads(repo)
-            if not isinstance(heads,dict) or any(not isinstance(k,str) or not isinstance(v,str) or not re.fullmatch(r'[0-9a-f]{40,64}',v) for k,v in heads.items()):
-                raise RemoteError('GitHub вернул некорректные данные веток. Повторим проверку.')
-            old_heads = json.loads(repo['heads'])
-            changes = []
-            if repo['initialized']:
-                for branch in sorted(set(old_heads) | set(heads)):
-                    old, new = old_heads.get(branch,''), heads.get(branch,'')
-                    if old == new:
-                        continue
-                    details = self.github.details(repo['full_name'],old,new) if new else {'summary':'','author':'','commit_count':None}
-                    kind = 'branch_created' if not old else 'branch_deleted' if not new else details.get('kind','push')
-                    url = repo['url']+'/compare/'+old+'...'+new if old and new else repo['url']+'/commit/'+new if new else repo['url']+'/branches'
-                    changes.append({'branch':branch,'old_sha':old,'sha':new,'kind':kind,'url':url,**{k:details.get(k) for k in ('summary','author','commit_count')}})
+            heads = releases = None
+            changes, errors = [], []
+            # A failed request must not advance that source or block the other one.
+            if repo['tracking'] != 'commits':
+                try:
+                    releases = self.github.releases(repo['full_name'])
+                except RemoteError as exc:
+                    errors.append(exc)
+            if repo['tracking'] != 'releases':
+                try:
+                    heads, changes = self._branch_changes(repo)
+                except RemoteError as exc:
+                    errors.append(exc)
             now = time.time()
+            retry_at = max([now + repo['interval_minutes']*60] + [e.retry_at for e in errors])
+            error = str(errors[0]) if errors else ''
+            if not error and heads == {} and repo['mode'] != 'all':
+                error = 'Ветка пока не существует. Продолжаем наблюдение.'
             with self.store.transaction() as db:
                 current = self.store.repo(repo_id, db)
                 if not current or current['revision'] != repo['revision'] or not current['enabled']:
                     return
+                if heads is not None:
+                    db.execute('UPDATE repos SET heads=?,initialized=1 WHERE id=?', (json.dumps(heads), repo_id))
+                if releases is not None:
+                    self._record_releases(db, repo, releases, changes)
                 settings = self.store.settings(db)
                 delivery = 'pending' if settings['telegram_token'] and settings['username'] else 'disabled'
                 for event in changes:
-                    db.execute('INSERT INTO events (repo_id,full_name,branch,kind,old_sha,sha,summary,author,commit_count,url,created,delivery,generation) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                        (repo_id,repo['full_name'],event['branch'],event['kind'],event['old_sha'],event['sha'],event['summary'],event['author'],event['commit_count'],event['url'],now,delivery,settings['generation']))
-                db.execute('UPDATE repos SET heads=?,initialized=1,last_checked=?,next_check=?,last_error=?,last_change=? WHERE id=?',
-                    (json.dumps(heads),now,now+repo['interval_minutes']*60,'' if heads or repo['mode']=='all' else 'Ветка пока не существует. Продолжаем наблюдение.',now if changes else repo['last_change'],repo_id))
-        except RemoteError as exc:
-            with self.store.transaction() as db:
-                db.execute('UPDATE repos SET last_checked=?,next_check=?,last_error=? WHERE id=? AND revision=?',
-                    (time.time(),max(time.time()+repo['interval_minutes']*60,exc.retry_at),str(exc),repo_id,repo['revision']))
+                    db.execute("""INSERT INTO events
+                        (repo_id,full_name,branch,kind,old_sha,sha,summary,author,commit_count,url,created,
+                         delivery,generation,tag,downloads) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                        (repo_id,repo['full_name'],event.get('branch',''),event['kind'],event.get('old_sha',''),
+                         event.get('sha',''),event['summary'],event.get('author',''),event.get('commit_count'),
+                         event['url'],now,delivery,settings['generation'],event.get('tag',''),
+                         json.dumps(event.get('downloads',[]))))
+                db.execute('UPDATE repos SET last_checked=?,next_check=?,last_error=?,last_change=? WHERE id=?',
+                           (now,retry_at,error,now if changes else repo['last_change'],repo_id))
         except Exception as exc:
             log.error('Repository check failed: %s',type(exc).__name__)
             if repo:
@@ -294,7 +363,7 @@ class Watcher:
             current = self.store.settings()
             if not current['chat_id']:
                 raise InputError('Сначала отправь боту /start со своего аккаунта.')
-            self._send(current,'<b>Git Watch подключён</b>\nТестовое уведомление. Здесь будут появляться новые пуши и изменения веток.'+ ('\nСоединение через настроенный прокси.' if self.telegram.proxies else ''),keyboard=True)
+            self._send(current,'<b>Git Watch подключён</b>\nТестовое уведомление. Здесь будут появляться уведомления о коммитах и релизах по твоим настройкам.'+ ('\nСоединение через настроенный прокси.' if self.telegram.proxies else ''),keyboard=True)
 
     def telegram_once(self):
         settings = self.store.settings()
@@ -359,8 +428,11 @@ class Watcher:
             repos = self.store.repos()
             lines = ['<b>Git Watch · Статус</b>',f'Активны: {sum(bool(r["enabled"]) for r in repos)} из {len(repos)}','']
             for repo in repos[:20]:
-                state = 'Пауза' if not repo['enabled'] else 'Ошибка проверки' if repo['last_error'] else 'Наблюдение' if repo['initialized'] else 'Первый опрос'
-                lines.append(html.escape(repo['full_name'])+' · '+state+' · '+str(repo['interval_minutes'])+' мин')
+                state = 'Пауза' if not repo['enabled'] else 'Ошибка проверки' if repo['last_error'] else 'Наблюдение' if initialized(repo) else 'Первый опрос'
+                scope = {'commits':'Коммиты', 'releases':'Релизы', 'both':'Коммиты и релизы'}[repo['tracking']]
+                if repo['include_prereleases']:
+                    scope += ' + бета'
+                lines.append(html.escape(repo['full_name'])+' · '+scope+' · '+state+' · '+str(repo['interval_minutes'])+' мин')
             if len(repos)>20:
                 lines.append('Остальные репозитории доступны на сайте.')
             if not repos:

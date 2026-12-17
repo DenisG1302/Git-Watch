@@ -1,4 +1,5 @@
 import html
+import json
 import re
 import time
 from urllib.parse import quote, urlsplit
@@ -51,6 +52,52 @@ def validate_repo(body):
     return name, mode, branch, interval
 
 
+def tracking_options(body, previous=None):
+    previous = previous or {}
+    tracking = body.get('tracking', previous.get('tracking', 'commits'))
+    prereleases = body.get('include_prereleases', bool(previous.get('include_prereleases')))
+    if tracking not in ('commits', 'releases', 'both'):
+        raise InputError('Выбери коммиты, релизы или оба варианта.')
+    if type(prereleases) is not bool:
+        raise InputError('Укажи, отслеживать ли предварительные релизы.')
+    return tracking, prereleases and tracking != 'commits'
+
+
+def release_record(name, row):
+    """Keep only published releases and GitHub-hosted links for this repository."""
+    invalid = RemoteError('GitHub вернул некорректный список релизов. Повторим проверку.')
+    if not isinstance(row, dict) or type(row.get('draft')) is not bool:
+        raise invalid
+    if row['draft']:
+        return None
+    tag = row.get('tag_name')
+    if (type(row.get('id')) is not int or row['id'] <= 0 or type(row.get('prerelease')) is not bool
+            or not isinstance(tag, str) or not tag or not isinstance(row.get('published_at'), str)
+            or not row['published_at'] or not isinstance(row.get('assets', []), list)):
+        raise invalid
+    base = 'https://github.com/' + name + '/releases/'
+    downloads = []
+    for asset in row.get('assets', []):
+        if not isinstance(asset, dict) or asset.get('state', 'uploaded') != 'uploaded':
+            continue
+        url, label = asset.get('browser_download_url'), asset.get('name')
+        if (isinstance(label, str) and label and isinstance(url, str)
+                and url.lower().startswith(base.lower() + 'download/') and len(url) <= 1024
+                and not any(c.isspace() or c in '"<>\\' for c in url)):
+            downloads.append({'name':label[:80], 'url':url})
+        if len(downloads) == 5:
+            break
+    title = str(row.get('name') or '').strip()
+    notes = str(row.get('body') or '').strip()
+    if title and title != tag:
+        notes = (title + '\n' + notes).strip()
+    if len(notes) > 1250:
+        notes = notes[:1249] + '…'
+    return {'release_id':row['id'], 'published_at':row['published_at'],
+            'kind':'prerelease' if row['prerelease'] else 'release', 'tag':tag[:150],
+            'summary':notes, 'url':base+'tag/'+quote(tag, safe=''), 'downloads':downloads}
+
+
 class GitHub:
     def __init__(self, store):
         self.store = store
@@ -92,6 +139,21 @@ class GitHub:
 
     def metadata(self, name):
         return self.get('/repos/' + name)
+
+    def releases(self, name):
+        # A previously drafted release can be published out of ID order.
+        releases = {}
+        for page in range(1, 102):
+            rows = self.get(f'/repos/{name}/releases?per_page=100&page={page}')
+            if not isinstance(rows, list):
+                raise RemoteError('GitHub вернул некорректный список релизов. Повторим проверку.')
+            for row in rows:
+                release = release_record(name, row)
+                if release:
+                    releases[release['release_id']] = release
+            if len(rows) < 100:
+                return sorted(releases.values(), key=lambda r: (r['published_at'], r['release_id']))
+        raise RemoteError('Не удалось получить все страницы релизов.')
 
     def heads(self, repo):
         path = '/repos/' + repo['full_name']
@@ -156,6 +218,18 @@ class Telegram:
 
 def event_text(event):
     esc = lambda s: html.escape(str(s), quote=True)
+    if event['kind'] in ('release', 'prerelease'):
+        title = 'Новый релиз' if event['kind'] == 'release' else 'Предварительный релиз'
+        lines = [f'<b>{title}</b> · <code>{esc(event["tag"])}</code>', esc(event['full_name'])]
+        if event['summary']:
+            lines.append('\n' + esc(event['summary']))
+        downloads = json.loads(event['downloads'])
+        if downloads:
+            lines.append('\n<b>Скачать</b>')
+            for asset in downloads:
+                lines.append(f'<a href="{esc(asset["url"])}">{esc(asset["name"])}</a>')
+        lines.append(f'\n<a href="{esc(event["url"])}">Релиз и все файлы на GitHub →</a>')
+        return '\n'.join(lines)
     titles = {'push':'Новый пуш', 'rewrite':'История ветки изменена', 'branch_created':'Новая ветка', 'branch_deleted':'Ветка удалена'}
     lines = ['<b>'+titles.get(event['kind'],'Изменения в репозитории')+'</b>', esc(event['full_name']), 'Ветка: <code>'+esc(event['branch'])+'</code>']
     if event.get('commit_count') is not None:

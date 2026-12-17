@@ -44,7 +44,26 @@ class Store:
                 );
                 CREATE INDEX IF NOT EXISTS events_delivery_next ON events(delivery, next_attempt);
                 CREATE INDEX IF NOT EXISTS events_created ON events(created);
+                CREATE TABLE IF NOT EXISTS seen_releases (
+                    repo_id INTEGER NOT NULL REFERENCES repos(id) ON DELETE CASCADE,
+                    release_id INTEGER NOT NULL, kind TEXT NOT NULL,
+                    PRIMARY KEY(repo_id, release_id, kind)
+                );
             ''')
+            # Existing installations start with their current branch selection and history.
+            for table, additions in {
+                'repos': {
+                    'tracking': "TEXT NOT NULL DEFAULT 'commits'",
+                    'include_prereleases': 'INTEGER NOT NULL DEFAULT 0',
+                    'releases_initialized': 'INTEGER NOT NULL DEFAULT 0',
+                    'latest_tag': "TEXT NOT NULL DEFAULT ''",
+                },
+                'events': {'tag': "TEXT NOT NULL DEFAULT ''", 'downloads': "TEXT NOT NULL DEFAULT '[]'"},
+            }.items():
+                columns = {row['name'] for row in db.execute(f'PRAGMA table_info({table})')}
+                for column, definition in additions.items():
+                    if column not in columns:
+                        db.execute(f'ALTER TABLE {table} ADD COLUMN {column} {definition}')
             db.execute('INSERT OR IGNORE INTO settings VALUES (1,?)', (json.dumps(DEFAULT_SETTINGS),))
         if os.name != 'nt':
             os.chmod(self.directory, 0o700)
