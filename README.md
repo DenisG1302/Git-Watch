@@ -79,4 +79,4 @@ This creates a systemd service bound to localhost. To use a trusted LAN, pass yo
 
 **The dashboard has no login. Keep it on localhost or a trusted LAN; do not expose it directly to the internet.** Tokens and settings are stored in `data/`, which is excluded from Git. Optional Telegram proxy URLs go in `data/telegram-proxy.json` under the `http` and `https` keys. Back up private data with `.venv/bin/python scripts/backup.py`; keep the resulting `backups/` archives private.
 
-<sub>Resized planet textures by [Solar System Scope](https://www.solarsystemscope.com/textures/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). [Manrope](gitwatch/static/fonts/LICENSE) · [Lucide and Simple Icons](gitwatch/static/icons/LICENSE)</sub>
+<sub>Night lights from [NASA Earth Observatory, Black Marble 2016](https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps/) · [Manrope](gitwatch/static/fonts/LICENSE) · [Lucide and Simple Icons](gitwatch/static/icons/LICENSE)</sub>

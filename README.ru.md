@@ -79,4 +79,4 @@ sudo bash scripts/install.sh
 
 **У панели нет авторизации. Используйте localhost или доверенную локальную сеть; не открывайте панель напрямую в интернет.** Токены и настройки хранятся в исключённом из Git каталоге `data/`. Необязательный прокси для Telegram задаётся в `data/telegram-proxy.json` ключами `http` и `https`. Резервную копию можно создать командой `.venv/bin/python scripts/backup.py`; архивы из `backups/` содержат приватные данные.
 
-<sub>Уменьшенные текстуры планет от [Solar System Scope](https://www.solarsystemscope.com/textures/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). [Manrope](gitwatch/static/fonts/LICENSE) · [Lucide и Simple Icons](gitwatch/static/icons/LICENSE)</sub>
+<sub>Ночные огни по данным [NASA Earth Observatory, Black Marble 2016](https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps/) · [Manrope](gitwatch/static/fonts/LICENSE) · [Lucide и Simple Icons](gitwatch/static/icons/LICENSE)</sub>

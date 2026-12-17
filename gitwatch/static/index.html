@@ -7,7 +7,6 @@
   <meta name="theme-color" content="#080910">
   <title>Git Watch · Repositories</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-  <link rel="preload" href="/static/orbit.webp" as="image">
   <link rel="preload" href="/static/fonts/manrope-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/i18n.js" defer></script>
@@ -17,7 +16,12 @@
 </head>
 <body>
   <div class="sky" aria-hidden="true">
-    <div class="sky-plane"><div class="earth"></div><div class="starlight"></div></div>
+    <div class="sky-plane">
+      <img class="earth" src="/static/orbit.webp" srcset="/static/orbit.webp 2304w, /static/orbit-hd.webp 4608w"
+        sizes="(max-width: 700px) 970px, (max-width: 1320px) 1320px, 100vw"
+        width="2304" height="768" alt="" fetchpriority="high">
+      <div class="starlight"></div>
+    </div>
     <div class="stars"></div>
   </div>
   <header class="topbar">
@@ -53,7 +57,12 @@
       </div>
       <button class="icon-button" type="button" id="motion-toggle" data-i18n-title="pauseMotion" data-i18n-aria-label="pauseMotion"><i class="icon pause"></i></button>
     </section>
-    <div id="global-error" role="alert" hidden></div>
+    <div id="global-error" role="alert" hidden>
+      <span id="global-message"></span>
+      <button type="button" class="text-button" data-action="github" id="rate-settings" hidden>
+        <span data-i18n="githubSettings"></span><i class="icon settings"></i>
+      </button>
+    </div>
     <div id="stage">
       <section id="overview-page" aria-labelledby="page-title">
         <div class="toolbar">
@@ -200,6 +209,9 @@
       <form id="github-form" hidden>
         <h3 data-i18n="githubAccess"></h3>
         <p class="field-help" data-i18n-html="githubHelp"></p>
+        <a class="text-button" href="https://github.com/settings/personal-access-tokens/new?name=Git%20Watch" target="_blank" rel="noopener noreferrer">
+          <span data-i18n="createGithubToken"></span><i class="icon arrow-up-right"></i>
+        </a>
         <label><span data-i18n="githubToken"></span><input name="token" type="password" placeholder="github_pat_…" autocomplete="new-password" maxlength="300"></label>
         <p class="field-help" id="gh-token-note"></p>
         <div class="notice" id="rate-panel"><i class="icon activity"></i><span id="rate-info"></span></div>
@@ -209,7 +221,7 @@
           <button type="submit" class="button primary" data-i18n="saveGithub"></button>
         </div>
       </form>
-      <small class="credits"><span data-i18n="assets"></span> · <a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener noreferrer">Solar System Scope</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a></small>
+      <small class="credits"><span data-i18n="assets"></span> · <a href="https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps/" target="_blank" rel="noopener noreferrer">NASA Earth Observatory · Black Marble</a></small>
     </div>
   </dialog>
   <dialog id="confirm-dialog" aria-labelledby="confirm-title">

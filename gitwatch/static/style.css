@@ -69,7 +69,7 @@ h1:focus { outline: none }
   transform: translate(var(--x,0), var(--y,0));
   transition: transform 1.8s var(--ease);
 }
-.earth { background: url(orbit.webp) center 36% / cover; animation: drift 38s ease-in-out infinite alternate }
+.earth { width: 100%; height: 100%; object-fit: cover; object-position: center 36% }
 .starlight { background: radial-gradient(ellipse 29% 42% at 70% 35%,#9f78ff3b,transparent); animation: glow 6s ease-in-out infinite alternate }
 .sky::after {
   content: "";
@@ -78,9 +78,8 @@ h1:focus { outline: none }
   background: linear-gradient(90deg, #0809108c, #08091045 39%, transparent 62%), linear-gradient(#06071052, transparent 30%, #08091011 55%, #080910b8 86%);
 }
 .stars b { position: absolute; border-radius: 50%; background: #e6e5ff; box-shadow: 0 0 5px #9ca2ff; animation: glint 5s ease-in-out infinite alternate }
-.still :is(.earth,.starlight,b) { animation-play-state: paused }
+.still :is(.starlight,b) { animation-play-state: paused }
 .still .sky-plane { transition: none }
-@keyframes drift { to { transform: scale(1.075) translate(-.9%,.7%) } }
 @keyframes glow { to { opacity: .2 } }
 @keyframes glint { 0%,20% { opacity: .12; transform: scale(.6) } 95%,100% { opacity: .95 } }
 @keyframes pulse { 0% { opacity: .75; transform: scale(1) } 70%,100% { opacity: 0; transform: scale(2.6) } }
@@ -223,7 +222,17 @@ kbd { border: 1px solid #ffffff24; background: #ffffff05; color: #a3a4b7; border
 button:enabled:hover .refresh-cw { transform: rotate(60deg) }
 .busy .refresh-cw,[data-status=checking] .refresh-cw { animation: turn .7s linear infinite }
 #global-error,.form-error,.repo-message { border-radius: 11px; padding: 10px 14px; color: #ffafb5; background-color: #e9637612; overflow-wrap: anywhere; font-size: 13px }
-#global-error { margin-bottom: 16px; background-color: #271f1df5; border: 1px solid #ffc4802b; color: #ffd297 }
+#global-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-bottom: 16px;
+  background-color: #271f1df5;
+  border: 1px solid #ffc4802b;
+  color: #ffd297;
+}
 
 /* Monitor cards */
 .repo-list { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 19px }
@@ -261,29 +270,38 @@ button:enabled:hover .refresh-cw { transform: rotate(60deg) }
     box-shadow: 0 14px 36px #0002,inset 0 1px #c5b6ff0a;
   }
   .repo-row:hover::before { opacity: 1 }
-  .repo-row:hover .planet,.event-row:hover .planet { transform: scale(1.075) rotate(-8deg) }
+  .repo-row:hover .avatar,.event-row:hover .avatar { transform: scale(1.06); box-shadow: 0 0 0 3px #baa4ff2e }
 }
 .repo-top,.repo-meta,.repo-bottom,.repo-controls,.repo-title,.repo-status,.scope,.interval { display: flex; align-items: center; min-width: 0 }
 .repo-top { gap: 15px; padding-right: 22px }
-.planet {
-  display: block;
+.avatar {
+  display: grid;
+  place-items: center;
+  position: relative;
+  overflow: hidden;
   flex: none;
-  width: 53px;
+  width: 52px;
   aspect-ratio: 1;
-  background: radial-gradient(circle at 30% 23%,#ffffff34,transparent 31%,#06061344 53%,#040414df 78%,#141427),var(--map) center / cover;
+  background: #2a293f;
   border-radius: 50%;
-  box-shadow: inset 2px 1px 3px #ffffff52, inset -1px -1px 2px #c8c0ff40,0 0 24px -6px var(--aura), 0 4px 8px #0004;
-  transition: transform .65s var(--ease);
+  color: #d7ceff;
+  font-size: 16px;
+  font-weight: 750;
+  box-shadow: 0 0 0 1px #ffffff18;
+  transition: transform .36s var(--ease), box-shadow .36s var(--ease);
 }
-.p0 { --map: url(uranus.webp); --aura: #72edff70 }
-.p1 { --map: url(mars.webp); --aura: #ff895c7a }
-.p2 { --map: url(neptune.webp); --aura: #6389ffe6 }
-.p3 { --map: url(earth_daymap.webp); --aura: #779eff99 }
-.p4 { --map: url(jupiter.webp); --aura: #ffaa6a80; rotate: -18deg }
-.p5 { --map: url(venus_atmosphere.webp); --aura: #ffa34275 }
-.p6 { --map: url(moon.webp); --aura: #b7cafa87 }
-.p7 { --map: url(saturn.webp); --aura: #ffda9480; rotate: 26deg }
-.p8 { --map: url(mercury.webp); --aura: #e8cbff59 }
+.avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  background-color: #fff;
+  transition: opacity .2s;
+}
+.avatar.loaded img { opacity: 1 }
+.avatar.loaded span { visibility: hidden }
 .repo-identity { min-width: 0 }
 .repo-title {
   gap: 7px;
@@ -339,7 +357,7 @@ button:enabled:hover .refresh-cw { transform: rotate(60deg) }
 .repo-controls .icon { width: 16px; height: 16px }
 .repo-status { position: relative; color: #b4b6c8; gap: 10px; font-size: 13px; cursor: help }
 [data-status=paused] .next,.warning { color: #f3c384 }
-[data-status=paused] .planet { filter: saturate(.5) }
+[data-status=paused] .avatar { filter: saturate(.5) }
 [data-status=error] .next { color: var(--coral) }
 [data-status=checking] .dot { color: var(--lavender) }
 .last {
@@ -363,7 +381,7 @@ button:enabled:hover .refresh-cw { transform: rotate(60deg) }
 
 .repo-list.compact { grid-template-columns: minmax(0,1fr); gap: 10px }
 .compact .repo-row { --pad: 17px; padding-block: 14px; border-radius: 15px }
-.compact .planet,.event-row .planet { width: 42px }
+.compact .avatar,.event-row .avatar { width: 42px }
 .compact .repo-title,.event-row .repo-title { font-size: 16px }
 .compact .repo-top { gap: 12px }
 .compact .repo-meta { margin-block: 10px }
@@ -474,6 +492,8 @@ dialog input:not([type=checkbox]):focus,dialog select:focus,.search-field:focus-
 .text-button { color: var(--lavender); gap: 6px; font-size: 13px; font-weight: 670 }
 .text-button .icon { width: 15px; height: 15px }
 .text-button.danger { color: var(--coral) }
+#rate-settings { color: #ffe2b4 }
+#rate-settings:hover { color: white }
 .text-button:hover,.dialog-body a:hover,.text-button.danger:hover { color: white }
 .button.danger { background: #8e3044; color: white }
 .button.danger:hover { background: #aa4352 }
@@ -555,7 +575,7 @@ dialog input:not([type=checkbox]):focus,dialog select:focus,.search-field:focus-
   .repo-title { font-size: 17px }
   .repo-meta { margin-block: 17px 14px }
   .repo-status { font-size: 12px; gap: 8px }
-  .planet { width: 46px }
+  .avatar { width: 46px }
   .hero { padding-block: 43px 33px }
   .stats { font-size: 12px }
   .stats strong { font-size: 16px }
@@ -579,7 +599,7 @@ dialog input:not([type=checkbox]):focus,dialog select:focus,.search-field:focus-
   .topbar-actions { gap: 12px }
   .sky { height: 446px }
   .sky::after { background: linear-gradient(90deg, #0809108c, transparent 90%), linear-gradient(transparent 44%,#08091096 58%,#08091098 70%,var(--bg)) }
-  .earth { background-size: 970px auto; background-position: calc(50% - 14px) 103px; background-repeat: no-repeat }
+  .earth { inset: 103px auto auto min(calc(50% - 499px),calc(100% - 742px)); width: 970px; height: auto }
   .starlight { background: radial-gradient(ellipse 32% 28% at 91% 41%, #a48aff40, transparent) }
   .hero { padding: 36px 0 24px }
   .statusline { font-size: 9px; gap: 9px }
@@ -599,7 +619,7 @@ dialog input:not([type=checkbox]):focus,dialog select:focus,.search-field:focus-
   .switcher button { height: 33px; width: 33px }
   .repo-list { grid-template-columns: minmax(0,1fr) }
   .repo-row { --pad: 18px; padding-bottom: 10px }
-  .planet { width: 48px }
+  .avatar { width: 48px }
   .repo-status { font-size: 13px }
   .repo-bottom { padding-top: 9px }
   .compact .repo-row { --pad: 13px; display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 9px 5px }
@@ -612,7 +632,7 @@ dialog input:not([type=checkbox]):focus,dialog select:focus,.search-field:focus-
   .compact .repo-meta { margin: 0; font-size: 12px }
   .compact .interval { margin: 0 }
   .compact .repo-top { padding-right: 65px }
-  .compact .planet { width: 36px }
+  .compact .avatar { width: 36px }
   .compact .repo-path { margin: 0; font-size: 12px }
   footer { margin-top: 18px; flex-wrap: wrap; font-size: 11px }
 }
@@ -647,8 +667,8 @@ dialog input:not([type=checkbox]):focus,dialog select:focus,.search-field:focus-
   .locale .globe { display: none }
   .locale select { padding-left: 4px }
   .repo-row { --pad: 14px }
-  .event-row .planet { display: none }
-  .event-time { padding-left: 0 }
+  .event-row .avatar { width: 30px; font-size: 11px }
+  .event-time { padding-left: 40px }
   .toolbar .button { padding: 0 5px; font-size: 11px; gap: 5px }
   .repo-title { font-size: 16px }
   .repo-status,.repo-meta { font-size: 12px }

@@ -37,7 +37,23 @@ function nextCheck(repo){
 }
 
 const icon=name=>'<i aria-hidden="true" class="icon '+name+'"></i>';
-const planet=id=>'<span class="planet p'+(Number(id||0)%9)+'" aria-hidden="true"></span>';
+function avatar(repo){
+  const owner=repo.full_name.split('/')[0];
+  const initials=owner.slice(0,2).toUpperCase();
+  const src='/api/avatars/'+encodeURIComponent(owner.toLowerCase());
+  return '<span class="avatar" aria-hidden="true"><span>'+esc(initials)+'</span>'
+    +'<img src="'+esc(src)+'" decoding="async" loading="lazy" alt="" width="160" height="160"></span>';
+}
+document.addEventListener('load',event=>{
+  const image=event.target;
+  if(image.matches?.('.avatar img'))image.parentNode.classList.add('loaded');
+},true);
+document.addEventListener('error',event=>{
+  const image=event.target;
+  if(!image.matches?.('.avatar img')||image.dataset.retried)return;
+  image.dataset.retried='1';
+  setTimeout(()=>{if(image.isConnected)image.src=image.src;},2500);
+},true);
 const isRelease=e=>e.kind==='release'||e.kind==='prerelease';
 const titleOf=repo=>repo.display_name||repo.full_name.split('/')[1]||repo.full_name;
 const canonical=repo=>repo.display_name&&repo.display_name!==repo.full_name?repo.display_name+' ('+repo.full_name+')':repo.full_name;
@@ -69,7 +85,7 @@ function repoAction(action,id,symbol,label,title,disabled=false){
 function repoMarkup(repo){
   const id=repo.id, name=titleOf(repo), label={name:canonical(repo)};
   const toggle=repo.enabled?'pause':'resume';
-  return '<div class="repo-top">'+planet(id)
+  return '<div class="repo-top">'+avatar(repo)
     +'<div class="repo-identity"><a class="repo-title" href="'+esc(repo.url)+'" title="'+esc(canonical(repo))+'" target="_blank" rel="noopener noreferrer">'
     +'<span>'+esc(name)+'</span>'+icon('arrow-up-right')+'</a>'
     +'<div class="repo-path" title="'+esc(repo.full_name)+'">'+esc(repo.full_name)+'</div></div></div>'
@@ -107,7 +123,7 @@ function eventRow(event){
     details+='<div class="release-downloads">'+links.join('')+'</div>';
   }
   if(event.error)details+='<div class="repo-message">'+esc(event.error)+'</div>';
-  return '<article class="event-row" data-event="'+event.id+'">'+planet(event.repo_id)
+  return '<article class="event-row" data-event="'+event.id+'">'+avatar(event)
     +'<div class="event-content"><a class="repo-title" href="'+url+'" title="'+esc(event.full_name)+'" target="_blank" rel="noopener noreferrer">'+esc(titleOf(event))+icon('arrow-up-right')+'</a>'
     +'<div class="repo-path">'+esc(event.full_name)+'</div>'
     +details+'</div><div class="event-time"><time>'+shortTime(event.created)+'</time><span class="delivery '+delivery[1]+'">'
@@ -302,14 +318,19 @@ function render(){
   $('#tg-buttons').hidden=!tg.bot_username&&!tg.connected;
   $('#updated').textContent=t('updated',{time:new Date(state.now*1000).toLocaleTimeString(i18n.locale)});
   const rate=state.github;
-  const info=rate.remaining>=0?t('rate',{remaining:rate.remaining,limit:rate.limit,time:shortTime(rate.reset)}):'';
+  const info=rate.remaining>=0?t('rate',{remaining:rate.remaining,limit:rate.limit,time:new Date(rate.reset*1000).toLocaleTimeString(i18n.locale)}):'';
   $('#rate-info').textContent=info;
   $('#rate-panel').hidden=!info;
   $('#api-usage span').textContent='GitHub API'+(info?' · '+rate.remaining+' / '+rate.limit:'');
   $('#api-usage').title=info||t('githubAccess');
   const limited=rate.retry_at>state.now;
   $('#global-error').hidden=!limited;
-  if(limited)$('#global-error').textContent=t('ratePause',{time:shortTime(rate.retry_at)});
+  $('#rate-settings').hidden=!limited;
+  if(limited){
+    const anonymous=!state.settings.github_configured&&rate.limit===60&&rate.remaining===0;
+    const message=t(anonymous?'anonymousRatePause':'ratePause',{time:new Date(Math.ceil(rate.retry_at)*1000).toLocaleTimeString(i18n.locale)});
+    if($('#global-message').textContent!==message)$('#global-message').textContent=message;
+  }
 }
 async function refresh(){
   if(refreshBusy){refreshQueued=true;return;}
@@ -319,7 +340,7 @@ async function refresh(){
     if(requestedLanguage===i18n.language){state=next;render();}else{refreshQueued=true;}
   }catch(error){
     if(requestedLanguage===i18n.language){
-      $('#global-error').textContent=t('refreshError',{message:error.message});$('#global-error').hidden=false;
+      $('#global-message').textContent=t('refreshError',{message:error.message});$('#rate-settings').hidden=true;$('#global-error').hidden=false;
       $('#service-status').textContent=t('offline');$('#service-light').className='dot bad';
     }else{refreshQueued=true;}
   }finally{

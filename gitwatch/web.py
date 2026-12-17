@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 from flask import Flask, jsonify, request, send_from_directory
 from werkzeug.exceptions import HTTPException
+from .avatars import AvatarCache, TTL, visible_owner
 from .clients import InputError, RemoteError
 from .service import Watcher
 from .i18n import translate, translate_snapshot
@@ -12,6 +13,7 @@ def create_app(directory=None, watcher=None):
     app.config.update(MAX_CONTENT_LENGTH=16384, TRUSTED_HOSTS=[h.strip() for h in hosts if h.strip()])
     watcher = watcher or Watcher(directory or os.getenv('GITWATCH_DATA', str(Path(__file__).resolve().parent.parent/'data')))
     app.extensions['watcher'] = watcher
+    avatars = AvatarCache()
 
     def language():
         return request.accept_languages.best_match(('en', 'ru'), default='ru')
@@ -36,10 +38,14 @@ def create_app(directory=None, watcher=None):
         response.headers['Referrer-Policy'] = 'no-referrer'
         response.headers['X-Frame-Options'] = 'SAMEORIGIN'
         response.headers['Content-Security-Policy'] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'"
-        response.headers['Cache-Control'] = 'no-store' if request.path.startswith('/api/') else 'no-cache'
-        if request.path.startswith('/api/'):
+        if request.endpoint == 'avatar' and response.status_code == 200:
+            response.headers['Cache-Control'] = f'private, max-age={TTL}'
+        elif request.path.startswith('/api/'):
+            response.headers['Cache-Control'] = 'no-store'
             response.headers['Content-Language'] = language()
             response.vary.add('Accept-Language')
+        else:
+            response.headers['Cache-Control'] = 'no-cache'
         return response
 
     @app.errorhandler(InputError)
@@ -76,6 +82,19 @@ def create_app(directory=None, watcher=None):
     @app.get('/api/state')
     def state():
         return jsonify(translate_snapshot(watcher.snapshot(), language()))
+
+    @app.get('/api/avatars/<owner>')
+    def avatar(owner):
+        if not visible_owner(watcher.store, owner):
+            return '', 404
+        try:
+            image = avatars.get(owner)
+        except BlockingIOError:
+            return '', 503, {'Retry-After':'2'}
+        if not image:
+            return '', 404
+        mime, data = image
+        return app.response_class(data, mimetype=mime)
 
     @app.post('/api/repos')
     def add_repo():
