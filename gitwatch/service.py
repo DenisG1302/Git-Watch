@@ -2,6 +2,7 @@ import html
 import json
 import logging
 import re
+import secrets
 import sqlite3
 import threading
 import time
@@ -10,6 +11,7 @@ from .clients import (GitHub, InputError, RemoteError, Telegram, event_text, par
                       tracking_options, validate_display_name, validate_repo)
 from .store import Store
 from .telegram_repos import MAIN_KEYBOARD, RepositoryDialogue
+from .telegram_versions import VersionDialogue
 
 log = logging.getLogger('gitwatch')
 
@@ -29,6 +31,7 @@ class Watcher:
         self.github = GitHub(self.store)
         self.telegram = Telegram(proxies)
         self.repo_dialogue = RepositoryDialogue(self)
+        self.versions = VersionDialogue(self)
         self.stop_event = threading.Event()
         self.wake = threading.Event()
         self.tg_lock = threading.RLock()
@@ -74,6 +77,10 @@ class Watcher:
             repo['enabled'] = bool(repo['enabled'])
             repo['include_prereleases'] = bool(repo['include_prereleases'])
             repo['initialized'] = initialized(repo)
+            repo['installed'] = bool(repo['latest_tag'] and repo['release_key']
+                                     and repo['release_key'] == repo['installed_key'])
+            for key in ('latest_release', 'installed_release', 'installed_key'):
+                del repo[key]
         events = self.store.events()
         for event in events:
             event['downloads'] = json.loads(event['downloads'])
@@ -168,14 +175,35 @@ class Watcher:
                      (?=0 AND kind='prerelease'))""", (repo_id, tracking, tracking, prereleases))
             if reset_releases and old['tracking'] != 'commits':
                 db.execute('DELETE FROM seen_releases WHERE repo_id=?', (repo_id,))
+            clear_latest = reset_releases or prereleases != old['include_prereleases']
             db.execute("""UPDATE repos SET mode=?,branch=?,interval_minutes=?,enabled=?,heads=?,initialized=?,
                 tracking=?,include_prereleases=?,releases_initialized=?,latest_tag=?,next_check=?,last_error=?,
-                display_name=?,revision=revision+1 WHERE id=?""",
+                display_name=?,latest_release=?,release_key=?,revision=revision+1 WHERE id=?""",
                 (mode,branch,interval,enabled,'{}' if reset else old['heads'],0 if reset else old['initialized'],
                  tracking,prereleases,0 if reset_releases else old['releases_initialized'],
-                 '' if reset_releases or prereleases != old['include_prereleases'] else old['latest_tag'],
-                 time.time(),'' if reset or changed else old['last_error'],display_name,repo_id))
+                 '' if clear_latest else old['latest_tag'],
+                 time.time(),'' if reset or changed else old['last_error'],display_name,
+                 '' if clear_latest else old['latest_release'],'' if clear_latest else old['release_key'],repo_id))
         self.wake.set()
+
+    def set_installed(self, repo_id, release_key, installed):
+        """Record a manual assertion for precisely the release shown to the user."""
+        if (type(installed) is not bool or not isinstance(release_key, str)
+                or not re.fullmatch(r'[0-9a-f]{16}', release_key)
+                or type(repo_id) is not int or not 0 < repo_id < 2**63):
+            raise InputError('Некорректная отметка версии.')
+        with self.store.transaction() as db:
+            repo = self.store.repo(repo_id, db)
+            if (not repo or repo['tracking'] == 'commits' or not repo['latest_tag']
+                    or repo['release_key'] != release_key):
+                raise InputError('Версия изменилась или недоступна. Проверь актуальный релиз.')
+            if installed:
+                db.execute("""UPDATE repos SET installed_tag=latest_tag, installed_release=latest_release,
+                              installed_key=release_key WHERE id=?""", (repo_id,))
+            else:
+                db.execute("""UPDATE repos SET installed_tag='', installed_release='', installed_key=''
+                              WHERE id=? AND installed_key=release_key""", (repo_id,))
+            return self.store.repo(repo_id, db)
 
     def remove_repo(self, repo_id):
         with self.store.transaction() as db:
@@ -222,17 +250,37 @@ class Watcher:
         return heads, changes
 
     def _record_releases(self, db, repo, releases, changes):
-        latest = ''
+        latest = None
+        latest_added = False
         for release in releases:
             # Remember filtered pre-releases too. Enabling them must not replay old versions.
             added = db.execute('INSERT OR IGNORE INTO seen_releases VALUES (?,?,?)',
                                (repo['id'], release['release_id'], release['kind'])).rowcount
             if release['kind'] == 'prerelease' and not repo['include_prereleases']:
                 continue
-            latest = release['tag']
+            latest = release
+            latest_added = bool(added)
             if added and repo['releases_initialized']:
                 changes.append(release)
-        db.execute('UPDATE repos SET releases_initialized=1, latest_tag=? WHERE id=?', (latest, repo['id']))
+        tag = latest['tag'] if latest else ''
+        identity = f"{latest['kind']}:{latest['release_id']}" if latest else ''
+        # A re-created release or promotion to stable may reuse the same tag.
+        # Adopt a legacy tag's ID only if the release was already seen.
+        same = tag == repo['latest_tag'] and (
+            repo['latest_release'] == identity or (not repo['latest_release'] and not latest_added)
+        )
+        key = ''
+        if latest:
+            key = repo['release_key'] if same and repo['release_key'] else secrets.token_hex(8)
+            if latest_added and repo['releases_initialized']:
+                changes[-1] = {**latest, 'release_key':key}
+        db.execute("""UPDATE repos SET releases_initialized=1, latest_tag=?, latest_release=?, release_key=?
+                      WHERE id=?""", (tag, identity, key, repo['id']))
+        if latest and repo['installed_tag'] == tag and (
+            repo['installed_release'] == identity or repo['installed_key'] == key
+        ):
+            db.execute('UPDATE repos SET installed_key=?, installed_release=? WHERE id=?',
+                       (key, identity, repo['id']))
 
     def check_repo(self, repo_id):
         if not self.check_lock.acquire(blocking=False):
@@ -268,17 +316,17 @@ class Watcher:
                 if heads is not None:
                     db.execute('UPDATE repos SET heads=?,initialized=1 WHERE id=?', (json.dumps(heads), repo_id))
                 if releases is not None:
-                    self._record_releases(db, repo, releases, changes)
+                    self._record_releases(db, current, releases, changes)
                 settings = self.store.settings(db)
                 delivery = 'pending' if settings['telegram_token'] and settings['username'] else 'disabled'
                 for event in changes:
                     db.execute("""INSERT INTO events
                         (repo_id,full_name,branch,kind,old_sha,sha,summary,author,commit_count,url,created,
-                         delivery,generation,tag,downloads,display_name) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                         delivery,generation,tag,downloads,display_name,release_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                         (repo_id,repo['full_name'],event.get('branch',''),event['kind'],event.get('old_sha',''),
                          event.get('sha',''),event['summary'],event.get('author',''),event.get('commit_count'),
                          event['url'],now,delivery,settings['generation'],event.get('tag',''),
-                         json.dumps(event.get('downloads',[])),repo['display_name']))
+                         json.dumps(event.get('downloads',[])),repo['display_name'],event.get('release_key','')))
                 db.execute('UPDATE repos SET last_checked=?,next_check=?,last_error=?,last_change=? WHERE id=?',
                            (now,retry_at,error,now if changes else repo['last_change'],repo_id))
         except Exception as exc:
@@ -355,14 +403,16 @@ class Watcher:
         self.store.put_meta('github',{})
         self.request_check()
 
-    def _send(self, settings, text, keyboard=False):
+    def _send(self, settings, text, keyboard=False, *, inline=None):
         delay = max(self.next_send,self.store.meta('tg_send',{}).get('retry_at',0))-time.time()
         if delay > 2:
             raise RemoteError('Telegram ограничил частоту сообщений. Отправка продолжится автоматически.',time.time()+delay,429)
         if delay > 0 and self.stop_event.wait(delay):
             return
         payload = {'chat_id':settings['chat_id'],'text':text,'parse_mode':'HTML','link_preview_options':{'is_disabled':True}}
-        if keyboard:
+        if inline:
+            payload['reply_markup'] = {'inline_keyboard':inline}
+        elif keyboard:
             payload['reply_markup'] = {'keyboard':MAIN_KEYBOARD if keyboard is True else keyboard,'resize_keyboard':True}
         try:
             self.telegram.call(settings['telegram_token'],'sendMessage',payload)
@@ -386,7 +436,7 @@ class Watcher:
         if not settings['telegram_token'] or not settings['username'] or health.get('retry_at',0)>time.time():
             return
         try:
-            updates = self.telegram.call(settings['telegram_token'],'getUpdates',{'offset':settings['offset'],'timeout':20,'allowed_updates':['message']})
+            updates = self.telegram.call(settings['telegram_token'],'getUpdates',{'offset':settings['offset'],'timeout':20,'allowed_updates':['message','callback_query']})
             for update in updates:
                 with self.tg_lock:
                     current = self.store.settings()
@@ -407,6 +457,8 @@ class Watcher:
                 self.store.put_meta('tg_poll',{'error':str(exc),'at':time.time(),'retry_at':max(exc.retry_at,time.time()+(60 if exc.status==409 else 15))})
 
     def process_update(self, update, settings):
+        if 'callback_query' in update:
+            return self.versions.callback(update['callback_query'], settings)
         message = update.get('message',{})
         user, chat = message.get('from',{}), message.get('chat',{})
         user_id = user.get('id')
@@ -433,7 +485,9 @@ class Watcher:
         if command == '/start':
             self.repo_dialogue.clear()
         if command in ('/start','/help'):
-            self._send(settings,'<b>Git Watch</b>\nЛичный чат привязан. Доступ разрешён только тебе.\n\n/add — добавить репозиторий\n/status — состояние репозиториев\n/check — проверить сейчас\n/repos — список репозиториев\n/cancel — отменить добавление\n\nМожно просто прислать ссылку на GitHub. Незавершённое добавление продолжается командой /add.',keyboard=self.repo_dialogue.keyboard(settings))
+            self._send(settings,'<b>Git Watch</b>\nЛичный чат привязан. Доступ разрешён только тебе.\n\n/add — добавить репозиторий\n/versions — отметить установленные версии\n/status — состояние репозиториев\n/check — проверить сейчас\n/repos — список репозиториев\n/cancel — отменить добавление\n\nМожно просто прислать ссылку на GitHub. Незавершённое добавление продолжается командой /add.',keyboard=self.repo_dialogue.keyboard(settings))
+        elif command == '/versions' or text == '📦 Версии':
+            self.versions.show(settings)
         elif self.repo_dialogue.handle(update,settings,text,command):
             return True
         elif command == '/check' or text == '↻ Проверить':
@@ -459,7 +513,7 @@ class Watcher:
                 lines.append('Нажми «➕ Добавить репозиторий» или отправь /add, чтобы начать наблюдение.')
             self._send(settings,'\n'.join(lines),keyboard=self.repo_dialogue.keyboard(settings))
         elif text:
-            self._send(settings,'Доступные команды: /add, /status, /repos, /check, /cancel. Для продолжения добавления отправь /add.',keyboard=self.repo_dialogue.keyboard(settings))
+            self._send(settings,'Доступные команды: /add, /versions, /status, /repos, /check, /cancel. Для продолжения добавления отправь /add.',keyboard=self.repo_dialogue.keyboard(settings))
         return True
 
     def deliver_once(self):
@@ -478,7 +532,7 @@ class Watcher:
                     db.execute("UPDATE events SET delivery='skipped',error='Получатель Telegram изменён.' WHERE id=?",(event['id'],))
                     return
             try:
-                self._send(settings,event_text(event))
+                self._send(settings,event_text(event),inline=self.versions.event_keyboard(event,settings))
             except RemoteError as exc:
                 with self.store.transaction() as db:
                     retry = max(exc.retry_at,time.time()+min(3600,15*2**min(event['attempts'],8)))

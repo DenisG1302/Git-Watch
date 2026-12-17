@@ -335,7 +335,8 @@ button:enabled:hover .refresh-cw { transform: rotate(60deg) }
 .options :is(button,a) { display: flex; align-items: center; gap: 11px; padding: 10px 13px; font-size: 13px; font-weight: 650; border-radius: 8px; width: 100% }
 .options :is(button,a):hover { background-color: #ffffff0d }
 .options .icon { width: 16px; height: 16px }
-.repo-meta { margin: 23px 0 18px; min-height: 24px; flex-wrap: wrap; gap: 9px 13px; color: #dbdbea; font-size: 13px; font-weight: 620 }
+.repo-meta { margin: 18px 0 13px; min-height: 24px; flex-wrap: wrap; gap: 9px 13px; color: #dbdbea; font-size: 13px; font-weight: 620 }
+.repo-sources { display: flex; align-items: center; flex-wrap: wrap; gap: inherit; width: 100%; min-width: 0 }
 .scope,.interval { gap: 8px; max-width: 100% }
 .scope .icon,.interval .icon { width: 16px; height: 16px; color: var(--lavender) }
 .interval { color: #bfc0d2; margin-left: auto; white-space: nowrap }
@@ -349,8 +350,35 @@ button:enabled:hover .refresh-cw { transform: rotate(60deg) }
   font: 500 12px/1.45 ui-monospace,Consolas,monospace;
 }
 .scope:has(+.scope) { font-size: 12px; gap: 6px }
-.scope:has(+.scope) .version { max-width: 99px; font-size: 11px }
 .version:hover { background-color: #ab8aff36; color: #e2d9ff }
+.version-row,.version-tags,.installed,.tick { display: flex; align-items: center }
+.version-row { flex-basis: 100%; gap: 8px; min-width: 0; justify-content: space-between; flex-wrap: wrap }
+.version-tags { max-width: 100%; gap: 5px; flex-wrap: wrap }
+.version-tags .version { max-width: 100%; min-width: 0; white-space: normal; overflow-wrap: anywhere }
+.previous { max-width: 100%; color: #f3c384; font: 12px ui-monospace,Consolas,monospace; overflow-wrap: anywhere }
+.version-tags .icon { width: 14px; height: 14px; rotate: 45deg; color: var(--muted) }
+.installed {
+  flex: none;
+  margin-left: auto;
+  justify-content: center;
+  gap: 7px;
+  padding: 6px 9px;
+  border: 1px solid #ffffff20;
+  border-radius: 9px;
+  background-color: #ffffff04;
+  color: #c8c9dc;
+  font-size: 12px;
+  font-weight: 680;
+  min-height: 34px;
+}
+.tick { width: 15px; height: 15px; justify-content: center; border-radius: 5px; border: 1px solid #9a99b1 }
+.tick .icon { width: 13px; height: 13px; opacity: 0 }
+.installed:hover { border-color: #b6a4ff80; background-color: #aa8cff10; color: #edeaff }
+.installed[aria-pressed=true] { border-color: #65e4b734; background-color: #65e4b70d; color: var(--mint) }
+.installed[aria-pressed=true] .tick { color: #092721; background-color: var(--mint); border-color: transparent }
+.installed[aria-pressed=true] .icon { opacity: 1; animation: pop .24s var(--ease) }
+.installed[aria-pressed=true]:hover { background-color: #65e4b71a }
+.installed[aria-busy=true] { opacity: .6; cursor: progress }
 .repo-message { margin-bottom: 12px; font-size: 12px; padding: 8px 10px }
 .repo-bottom { margin-top: auto; padding-top: 11px; justify-content: space-between; gap: 8px; border-top: 1px solid var(--line) }
 .repo-controls { margin-right: -6px; gap: 2px }
@@ -629,7 +657,9 @@ dialog input:not([type=checkbox]):focus,dialog select:focus,.search-field:focus-
   .compact .next { position: absolute; clip-path: inset(100%); width: 1px; overflow: hidden }
   .compact .last { right: -25px; width: max-content; bottom: 100% }
   .compact .repo-status:is(:focus,:hover) .next { clip-path: none; top: -68px; width: max-content; right: -25px; background: #272737; padding: 5px 10px; border-radius: 8px; z-index: 1 }
-  .compact .repo-meta { margin: 0; font-size: 12px }
+  .compact .repo-meta { display: contents; font-size: 12px }
+  .compact .repo-bottom { grid-area: 2 / 2 }
+  .compact .version-row { grid-column: 1 / -1 }
   .compact .interval { margin: 0 }
   .compact .repo-top { padding-right: 65px }
   .compact .avatar { width: 36px }
@@ -672,6 +702,8 @@ dialog input:not([type=checkbox]):focus,dialog select:focus,.search-field:focus-
   .toolbar .button { padding: 0 5px; font-size: 11px; gap: 5px }
   .repo-title { font-size: 16px }
   .repo-status,.repo-meta { font-size: 12px }
+  .installed { padding: 6px; font-size: 11px }
+  .version-tags .version,.previous { font-size: 11px }
   .search-field { padding-inline: 7px }
   .search-field input { text-overflow: ellipsis }
   #overview-page .switcher button { width: 30px }

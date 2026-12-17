@@ -1,6 +1,8 @@
 """Translate server-generated dashboard errors without changing stored/user content."""
 
 ENGLISH = {
+    'Некорректная отметка версии.': 'Invalid installation status.',
+    'Версия изменилась или недоступна. Проверь актуальный релиз.': 'This version changed or is no longer available. Check the latest release.',
     'Имя отслеживания должно быть одной строкой до 80 символов.': 'The tracking name must be a single line of up to 80 characters.',
     'Выбери коммиты, релизы или оба варианта.': 'Choose commits, releases or both.',
     'Укажи, отслеживать ли предварительные релизы.': 'Choose whether to include pre-releases.',

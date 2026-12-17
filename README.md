@@ -20,6 +20,7 @@ Get Telegram notifications for commits, GitHub releases or both. Git Watch check
 | --- | --- |
 | Commits | Watch all branches, the default branch or one selected branch |
 | Releases | Stable versions by default, optional pre-releases, release notes and download links |
+| Installed version | Mark or unmark a release on the dashboard, in a Telegram notification or with `/versions`. A new release shows the version you last marked. |
 | Persistent history | SQLite storage, a 90-day event history and a queue that survives restarts |
 | Tracking names | Use the GitHub project name or a custom name on the dashboard and in Telegram |
 | Desktop and phone | Responsive dashboard, manual checks, pause controls and optional Telegram proxy |

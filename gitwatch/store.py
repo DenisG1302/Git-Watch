@@ -58,17 +58,27 @@ class Store:
                     'include_prereleases': 'INTEGER NOT NULL DEFAULT 0',
                     'releases_initialized': 'INTEGER NOT NULL DEFAULT 0',
                     'latest_tag': "TEXT NOT NULL DEFAULT ''",
+                    'latest_release': "TEXT NOT NULL DEFAULT ''",
+                    'release_key': "TEXT NOT NULL DEFAULT ''",
+                    'installed_tag': "TEXT NOT NULL DEFAULT ''",
+                    'installed_release': "TEXT NOT NULL DEFAULT ''",
+                    'installed_key': "TEXT NOT NULL DEFAULT ''",
                 },
                 'events': {
                     'display_name': "TEXT NOT NULL DEFAULT ''",
                     'tag': "TEXT NOT NULL DEFAULT ''",
                     'downloads': "TEXT NOT NULL DEFAULT '[]'",
+                    'release_key': "TEXT NOT NULL DEFAULT ''",
                 },
             }.items():
                 columns = {row['name'] for row in db.execute(f'PRAGMA table_info({table})')}
                 for column, definition in additions.items():
                     if column not in columns:
                         db.execute(f'ALTER TABLE {table} ADD COLUMN {column} {definition}')
+            # Existing monitors know the tag but not yet the release ID. Let them
+            # be marked immediately, without requesting another GitHub poll.
+            db.execute("""UPDATE repos SET release_key=lower(hex(randomblob(8)))
+                       WHERE latest_tag<>'' AND release_key='' AND tracking<>'commits'""")
             db.execute('INSERT OR IGNORE INTO settings VALUES (1,?)', (json.dumps(DEFAULT_SETTINGS),))
         if os.name != 'nt':
             os.chmod(self.directory, 0o700)

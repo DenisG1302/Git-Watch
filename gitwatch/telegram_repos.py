@@ -6,7 +6,7 @@ from urllib.parse import quote
 
 from .clients import InputError, RemoteError, parse_repo, repo_title, validate_repo
 
-MAIN_KEYBOARD = [['➕ Добавить репозиторий'], ['📊 Статус', '↻ Проверить']]
+MAIN_KEYBOARD = [['➕ Добавить репозиторий'], ['📦 Версии', '📊 Статус'], ['↻ Проверить']]
 MODE_KEYBOARD = [['Только коммиты', 'Только релизы'], ['Коммиты и релизы'], ['Отмена']]
 BRANCH_MODE_KEYBOARD = [['Все ветки', 'Основная ветка'], ['Выбрать ветку'], ['Отмена']]
 RELEASE_KEYBOARD = [['Только стабильные'], ['Включить предварительные'], ['Отмена']]

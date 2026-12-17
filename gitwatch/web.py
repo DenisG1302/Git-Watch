@@ -115,6 +115,12 @@ def create_app(directory=None, watcher=None):
         watcher.remove_repo(repo_id)
         return jsonify(ok=True)
 
+    @app.put('/api/repos/<int:repo_id>/installed')
+    def set_installed(repo_id):
+        data = body(('release_key','installed'))
+        watcher.set_installed(repo_id, data.get('release_key'), data.get('installed'))
+        return jsonify(ok=True)
+
     @app.post('/api/repos/<int:repo_id>/check')
     def check_repo(repo_id):
         body(())
