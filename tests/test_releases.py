@@ -67,6 +67,8 @@ class ReleaseTests(unittest.TestCase):
                 repo = snapshot['repos'][0]
                 self.assertEqual((repo['tracking'], repo['initialized'], repo['enabled'], repo['interval_minutes']),
                                  ('commits', True, False, 45))
+                self.assertEqual(repo['display_name'], '')
+                self.assertEqual(snapshot['events'][0]['display_name'], '')
                 self.assertEqual(snapshot['events'][0]['downloads'], [])
                 self.assertEqual(snapshot['stats']['pending'], 1)
 
@@ -86,6 +88,57 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(len(self.w.store.events()), 2)
         self.gh.heads.assert_not_called()
         self.gh.details.assert_not_called()
+
+    def test_tracking_name_is_optional_editable_and_preserved_in_event_history(self):
+        self.add(display_name='  Ядро & <test>  ')
+        repo = self.poll(version(1))
+        self.assertEqual((repo['display_name'], repo['full_name']), ('Ядро & <test>', 'owner/project'))
+        self.update(interval_minutes=15)
+        self.poll(version(2), version(1))
+        self.update(display_name='New name')
+        self.poll(version(3), version(2), version(1))
+        self.w.deliver_once()
+        self.assertIn('Ядро &amp; &lt;test&gt; (owner/project)', self.w._send.call_args.args[1])
+        self.update(display_name='  ')
+        self.assertEqual(self.client.get('/api/state').json['repos'][0]['display_name'], '')
+        self.w.remove_repo(self.repo_id)
+        events = self.client.get('/api/state').json['events']
+        self.assertEqual([(e['tag'], e['display_name'], e['repo_id']) for e in events],
+                         [('v3', 'New name', None), ('v2', 'Ядро & <test>', None)])
+
+    def test_blank_label_uses_project_name_from_github_in_notifications(self):
+        self.gh.metadata.return_value = {'full_name': 'owner/ProjectName'}
+        self.add(display_name='  ')
+        self.poll(version(1))
+        self.poll(version(2), version(1))
+        self.w.deliver_once()
+        self.assertEqual(self.w._send.call_args.args[1].splitlines()[1], 'ProjectName')
+        self.assertEqual(self.w.store.repo(self.repo_id)['display_name'], '')
+
+    def test_renaming_keeps_schedule_branches_and_release_baseline(self):
+        self.add(tracking='both', mode='branch', branch='main')
+        before = self.poll(version(1))
+        self.update(display_name='App', tracking='both', mode='branch', branch='main',
+                    interval_minutes=5, include_prereleases=False)
+        after = self.w.snapshot()['repos'][0]
+        self.assertEqual(after, {**before, 'display_name':'App', 'revision':before['revision'] + 1})
+        self.poll(version(1))
+        self.assertEqual(self.w.store.events(), [])
+
+    def test_invalid_tracking_names_rejected_without_writing_or_fetching(self):
+        for invalid in [None, 42, False, [], 'x'*81, 'a\nb', 'a\x00b', 'a\ud800b']:
+            with self.subTest(invalid=invalid):
+                response = self.client.post('/api/repos', headers=self.headers,
+                                            json={'url':'owner/project','display_name':invalid})
+                self.assertEqual(response.status_code, 400)
+                self.assertIn('tracking name', response.json['error'])
+        self.gh.metadata.assert_not_called()
+        self.add(display_name='я'*80)
+        response = self.client.patch(f'/api/repos/{self.repo_id}', headers={'X-GitWatch':'1','Accept-Language':'ru'},
+                                     json={'display_name':'я'*81,'revision':0})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('Имя отслеживания', response.json['error'])
+        self.assertEqual(self.w.store.repo(self.repo_id)['display_name'], 'я'*80)
 
     def test_empty_baseline_previews_then_promotion_to_stable(self):
         self.add()

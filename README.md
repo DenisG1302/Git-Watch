@@ -10,7 +10,7 @@
 
 Get Telegram notifications for commits, GitHub releases or both. Git Watch checks each repository on its own schedule, even when your browser is closed.
 
-![Git Watch dashboard with monitored repositories, Telegram status and recent changes](assets/screenshots/en/dashboard.png)
+![Git Watch dashboard with named monitors, Telegram status and check intervals](assets/screenshots/en/dashboard.png)
 
 <p align="center"><sub>Actual English interface with demonstration data. Switch between English and Russian using EN / RU in the top bar.</sub></p>
 
@@ -21,6 +21,7 @@ Get Telegram notifications for commits, GitHub releases or both. Git Watch check
 | Commits | Watch all branches, the default branch or one selected branch |
 | Releases | Stable versions by default, optional pre-releases, release notes and download links |
 | Persistent history | SQLite storage, a 90-day event history and a queue that survives restarts |
+| Tracking names | Use the GitHub project name or a custom name on the dashboard and in Telegram |
 | Desktop and phone | Responsive dashboard, manual checks, pause controls and optional Telegram proxy |
 
 ## Quick start
@@ -52,7 +53,7 @@ The dashboard starts in your browser's language (English or Russian). Your selec
 
 1. In **Settings**, enter a dedicated [BotFather](https://t.me/BotFather) bot token and your Telegram username. Save, then send `/start` to your bot.
 2. Add a GitHub token if you need private repositories or a higher request limit. A fine-grained token needs **Contents: Read-only** for the selected repositories.
-3. Click **Add** or send `/add` to the bot. Enter the repository URL, choose what to watch and set the interval. Use **Releases only** to skip pushes. The first check saves existing versions silently.
+3. Click **Add repository** or send `/add` to the bot. Enter the repository URL, choose what to watch and set the interval. Use **Releases only** to skip pushes. The first check saves existing versions silently.
 
 ## Screenshots
 
@@ -77,3 +78,5 @@ sudo bash scripts/install.sh
 This creates a systemd service bound to localhost. To use a trusted LAN, pass your device's private IP as the first argument to `install.sh`. For an installed Git checkout, update with `bash scripts/update.sh`.
 
 **The dashboard has no login. Keep it on localhost or a trusted LAN; do not expose it directly to the internet.** Tokens and settings are stored in `data/`, which is excluded from Git. Optional Telegram proxy URLs go in `data/telegram-proxy.json` under the `http` and `https` keys. Back up private data with `.venv/bin/python scripts/backup.py`; keep the resulting `backups/` archives private.
+
+<sub>Resized planet textures by [Solar System Scope](https://www.solarsystemscope.com/textures/) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). [Manrope](gitwatch/static/fonts/LICENSE) · [Lucide and Simple Icons](gitwatch/static/icons/LICENSE)</sub>

@@ -53,12 +53,17 @@ class Store:
             # Existing installations start with their current branch selection and history.
             for table, additions in {
                 'repos': {
+                    'display_name': "TEXT NOT NULL DEFAULT ''",
                     'tracking': "TEXT NOT NULL DEFAULT 'commits'",
                     'include_prereleases': 'INTEGER NOT NULL DEFAULT 0',
                     'releases_initialized': 'INTEGER NOT NULL DEFAULT 0',
                     'latest_tag': "TEXT NOT NULL DEFAULT ''",
                 },
-                'events': {'tag': "TEXT NOT NULL DEFAULT ''", 'downloads': "TEXT NOT NULL DEFAULT '[]'"},
+                'events': {
+                    'display_name': "TEXT NOT NULL DEFAULT ''",
+                    'tag': "TEXT NOT NULL DEFAULT ''",
+                    'downloads': "TEXT NOT NULL DEFAULT '[]'",
+                },
             }.items():
                 columns = {row['name'] for row in db.execute(f'PRAGMA table_info({table})')}
                 for column, definition in additions.items():

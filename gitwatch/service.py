@@ -6,7 +6,8 @@ import sqlite3
 import threading
 import time
 from urllib.parse import quote
-from .clients import GitHub, InputError, RemoteError, Telegram, event_text, parse_repo, tracking_options, validate_repo
+from .clients import (GitHub, InputError, RemoteError, Telegram, event_text, parse_repo, repo_title,
+                      tracking_options, validate_display_name, validate_repo)
 from .store import Store
 from .telegram_repos import MAIN_KEYBOARD, RepositoryDialogue
 
@@ -107,6 +108,7 @@ class Watcher:
         return {'full_name':name, 'default_branch':default, 'branches':branches}
 
     def add_repo(self, body):
+        display_name = validate_display_name(body.get('display_name', ''))
         tracking, prereleases = tracking_options(body)
         name, mode, branch, interval = validate_repo(body)
         with self.store.transaction() as db:
@@ -120,8 +122,11 @@ class Watcher:
             self.github.get('/repos/'+canonical+'/branches/'+quote(branch,safe=''))
         try:
             with self.store.transaction() as db:
-                cursor = db.execute('INSERT INTO repos (full_name,url,description,mode,branch,interval_minutes,tracking,include_prereleases) VALUES (?,?,?,?,?,?,?,?)',
-                    (canonical,'https://github.com/'+canonical,str(meta.get('description') or '')[:500],mode,branch,interval,tracking,prereleases))
+                cursor = db.execute("""INSERT INTO repos
+                    (full_name,display_name,url,description,mode,branch,interval_minutes,tracking,include_prereleases)
+                    VALUES (?,?,?,?,?,?,?,?,?)""",
+                    (canonical,display_name,'https://github.com/'+canonical,str(meta.get('description') or '')[:500],
+                     mode,branch,interval,tracking,prereleases))
                 repo_id = cursor.lastrowid
         except sqlite3.IntegrityError:
             raise InputError('Этот репозиторий уже добавлен.') from None
@@ -135,11 +140,21 @@ class Watcher:
                 raise InputError('Репозиторий уже удалён.')
             if body.get('revision') != old['revision']:
                 raise InputError('Настройки уже изменились. Обнови страницу и повтори.')
+            display_name = validate_display_name(body.get('display_name', old['display_name']))
             tracking, prereleases = tracking_options(body, old)
             _, mode, branch, interval = validate_repo({**old, **body, 'url':old['url']})
             enabled = body.get('enabled', bool(old['enabled']))
             if type(enabled) is not bool:
                 raise InputError('Некорректное состояние мониторинга.')
+            # A label edit does not need a GitHub poll or a new baseline.
+            if display_name != old['display_name'] and (
+                mode, branch, interval, enabled, tracking, prereleases
+            ) == (
+                old['mode'], old['branch'], old['interval_minutes'], old['enabled'],
+                old['tracking'], old['include_prereleases']
+            ):
+                db.execute('UPDATE repos SET display_name=?,revision=revision+1 WHERE id=?', (display_name,repo_id))
+                return
             reset = (mode != old['mode'] or branch != old['branch']
                      or tracking == 'releases' or old['tracking'] == 'releases')
             reset_releases = tracking == 'commits' or old['tracking'] == 'commits'
@@ -155,11 +170,11 @@ class Watcher:
                 db.execute('DELETE FROM seen_releases WHERE repo_id=?', (repo_id,))
             db.execute("""UPDATE repos SET mode=?,branch=?,interval_minutes=?,enabled=?,heads=?,initialized=?,
                 tracking=?,include_prereleases=?,releases_initialized=?,latest_tag=?,next_check=?,last_error=?,
-                revision=revision+1 WHERE id=?""",
+                display_name=?,revision=revision+1 WHERE id=?""",
                 (mode,branch,interval,enabled,'{}' if reset else old['heads'],0 if reset else old['initialized'],
                  tracking,prereleases,0 if reset_releases else old['releases_initialized'],
                  '' if reset_releases or prereleases != old['include_prereleases'] else old['latest_tag'],
-                 time.time(),'' if reset or changed else old['last_error'],repo_id))
+                 time.time(),'' if reset or changed else old['last_error'],display_name,repo_id))
         self.wake.set()
 
     def remove_repo(self, repo_id):
@@ -259,11 +274,11 @@ class Watcher:
                 for event in changes:
                     db.execute("""INSERT INTO events
                         (repo_id,full_name,branch,kind,old_sha,sha,summary,author,commit_count,url,created,
-                         delivery,generation,tag,downloads) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                         delivery,generation,tag,downloads,display_name) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                         (repo_id,repo['full_name'],event.get('branch',''),event['kind'],event.get('old_sha',''),
                          event.get('sha',''),event['summary'],event.get('author',''),event.get('commit_count'),
                          event['url'],now,delivery,settings['generation'],event.get('tag',''),
-                         json.dumps(event.get('downloads',[]))))
+                         json.dumps(event.get('downloads',[])),repo['display_name']))
                 db.execute('UPDATE repos SET last_checked=?,next_check=?,last_error=?,last_change=? WHERE id=?',
                            (now,retry_at,error,now if changes else repo['last_change'],repo_id))
         except Exception as exc:
@@ -427,14 +442,19 @@ class Watcher:
         elif command in ('/status','/repos') or text == '📊 Статус':
             repos = self.store.repos()
             lines = ['<b>Git Watch · Статус</b>',f'Активны: {sum(bool(r["enabled"]) for r in repos)} из {len(repos)}','']
-            for repo in repos[:20]:
+            # Reserve space for the heading and continuation notice in a Telegram message.
+            remaining = 3900
+            for index, repo in enumerate(repos):
                 state = 'Пауза' if not repo['enabled'] else 'Ошибка проверки' if repo['last_error'] else 'Наблюдение' if initialized(repo) else 'Первый опрос'
                 scope = {'commits':'Коммиты', 'releases':'Релизы', 'both':'Коммиты и релизы'}[repo['tracking']]
                 if repo['include_prereleases']:
                     scope += ' + бета'
-                lines.append(html.escape(repo['full_name'])+' · '+scope+' · '+state+' · '+str(repo['interval_minutes'])+' мин')
-            if len(repos)>20:
-                lines.append('Остальные репозитории доступны на сайте.')
+                line = f"{repo_title(repo)} · {scope} · {state} · {repo['interval_minutes']} мин"
+                remaining -= len(line.encode('utf-16-le')) // 2 + 1
+                if index == 20 or remaining < 0:
+                    lines.append('Остальные репозитории доступны на сайте.')
+                    break
+                lines.append(html.escape(line))
             if not repos:
                 lines.append('Нажми «➕ Добавить репозиторий» или отправь /add, чтобы начать наблюдение.')
             self._send(settings,'\n'.join(lines),keyboard=self.repo_dialogue.keyboard(settings))

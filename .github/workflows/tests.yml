@@ -13,6 +13,7 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m unittest discover -s tests -v
       - run: node --check gitwatch/static/app.js
+      - run: node --check gitwatch/static/sky.js
       - run: node --check gitwatch/static/i18n.js
       - run: node --test tests/*.cjs
       - run: bash -n scripts/install.sh scripts/update.sh

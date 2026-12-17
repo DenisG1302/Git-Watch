@@ -1,45 +1,227 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Monitor GitHub repositories and get Telegram notifications about new changes." data-i18n-content="description">
-  <meta name="theme-color" content="#101214"><title>Git Watch · Repositories</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Watch GitHub repositories with Telegram notifications." data-i18n-content="description">
+  <meta name="theme-color" content="#080910">
+  <title>Git Watch · Repositories</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/style.css"><script src="/static/i18n.js" defer></script><script src="/static/branch-loader.js" defer></script><script src="/static/app.js" defer></script>
+  <link rel="preload" href="/static/orbit.webp" as="image">
+  <link rel="preload" href="/static/fonts/manrope-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/i18n.js" defer></script>
+  <script src="/static/branch-loader.js" defer></script>
+  <script src="/static/app.js" defer></script>
+  <script src="/static/sky.js" defer></script>
 </head>
 <body>
-<header class="topbar"><div class="brand"><img src="/static/favicon.svg" alt="" width="32" height="32"><span>Git <strong>Watch</strong></span><span class="brand-tag"><span data-i18n="brandTag">PERSONAL MONITOR</span></span></div><div class="topbar-actions"><select id="language-select" class="language-select" aria-label="Interface language" data-i18n-aria-label="language"><option value="en" lang="en">EN</option><option value="ru" lang="ru">RU</option></select><button class="button subtle" data-action="settings" aria-label="Settings" data-i18n-aria-label="settings"><span aria-hidden="true">⚙</span><span class="topbar-settings-label" data-i18n="settings">Settings</span></button></div></header>
-<main>
-  <div class="heading"><div><div class="eyebrow">GITHUB → TELEGRAM</div><h1><span data-i18n="heading">Your repositories, on watch</span></h1><p><span data-i18n="subtitle">Get notified about new commits and releases.</span></p></div><div class="service-pill" id="service-status"><span data-i18n="connecting">Connecting…</span></div></div>
-  <div class="stats" aria-label="Monitoring summary" data-i18n-aria-label="summary"><div><span data-i18n="watching">Watching</span><strong id="stat-active">—</strong></div><div><span data-i18n="changes24h">Changes in 24 hours</span><strong id="stat-events">—</strong></div><div><span data-i18n="pending">Pending delivery</span><strong id="stat-pending">—</strong></div></div>
-  <div id="global-error" class="notice error" role="alert" hidden></div>
-  <div class="workspace">
-    <section class="panel repositories"><div class="panel-head"><div><h2><span data-i18n="repositories">My repositories</span><span id="repo-count" class="count">0</span></h2></div><div class="actions"><button id="check-all" class="button subtle" data-action="check-all"><span data-i18n="checkAll">↻ Check now</span></button><button class="button primary" data-action="add"><span data-i18n="add">+ Add</span></button></div></div><div id="repo-list"><div class="empty"><span class="empty-icon" aria-hidden="true">⑂</span><h3><span data-i18n="emptyReposTitle">Add your first repository</span></h3><p><span data-i18n="emptyReposBody">Paste a GitHub URL and choose how often to check for changes.</span></p><button class="button primary" data-action="add"><span data-i18n="addRepository">+ Add repository</span></button><small><span data-i18n="baselineShort">The first check establishes a baseline. Notifications start with new changes.</span></small></div></div></section>
-    <aside class="side-stack"><section class="panel telegram-card"><div class="panel-head"><h2><span class="telegram-icon" aria-hidden="true">↗</span> Telegram</h2><span id="tg-badge" class="badge"><span data-i18n="notConfigured">Not configured</span></span></div><div class="panel-body"><div id="tg-content"><h3><span data-i18n="telegramPitch">GitHub updates in your chat</span></h3><p><span data-i18n="telegramIntro">Connect a bot and enter your @username to receive updates in a private chat.</span></p></div><div class="tg-actions"><button class="button full" data-action="settings" id="tg-settings-button"><span data-i18n="connectTelegram">Connect Telegram</span></button><a id="bot-link" class="button primary full" target="_blank" rel="noopener noreferrer" hidden><span data-i18n="openBot">Open bot →</span></a><button id="tg-test" class="button subtle full" data-action="test" hidden><span data-i18n="sendTest">Send a test</span></button></div></div></section><section class="quiet-card"><span class="eyebrow"><span data-i18n="howItWorks">HOW IT WORKS</span></span><ol><li><span>01</span><div><span data-i18n="stepRepo">Add a repository URL</span><small><span data-i18n="stepRepoHelp">Public, or private with a GitHub token.</span></small></div></li><li><span>02</span><div><span data-i18n="stepInterval">Choose a check interval</span><small><span data-i18n="stepIntervalHelp">Choose commits, releases or both for each repository.</span></small></div></li><li><span>03</span><div><span data-i18n="stepNotify">Get updates in Telegram</span><small><span data-i18n="stepNotifyHelp">See changes or download a new version.</span></small></div></li></ol></section></aside>
+  <div class="sky" aria-hidden="true">
+    <div class="sky-plane"><div class="earth"></div><div class="starlight"></div></div>
+    <div class="stars"></div>
   </div>
-  <section class="panel activity" id="activity"><div class="panel-head"><h2><span data-i18n="recentChanges">Recent changes</span></h2><span class="muted" id="activity-note"><span data-i18n="historyLocal">History is stored on your device</span></span></div><div id="events-list"><div class="empty compact"><h3><span data-i18n="emptyEventsTitle">New changes will appear here</span></h3><p><span data-i18n="emptyEventsBody">Git Watch starts checking automatically after you add a repository.</span></p></div></div></section>
-  <footer><span>Git Watch <span class="footer-separator">/</span> Raspberry Pi</span><span id="updated"><span data-i18n="waiting">Waiting for data…</span></span></footer>
-</main>
-<dialog id="repo-dialog" aria-labelledby="repo-dialog-title"><form id="repo-form"><div class="dialog-head"><div><span class="eyebrow"><span data-i18n="monitoring">MONITORING</span></span><h2 id="repo-dialog-title"><span data-i18n="repoAdd">Add repository</span></h2></div><button type="button" class="icon-button" data-close="repo-dialog" aria-label="Close" data-i18n-aria-label="close">×</button></div><div class="dialog-body"><input type="hidden" name="id"><label><span data-i18n="githubUrl">GitHub URL</span><input name="url" required placeholder="https://github.com/owner/repository" autocomplete="off" maxlength="300"></label><p class="field-help"><span data-i18n="privateRepoHelp">For a private repository, add a GitHub token in settings first.</span></p><div class="form-grid tracking-grid">
-  <label><span data-i18n="tracking">What to watch</span>
-    <select name="tracking">
-      <option value="commits" data-i18n="commitsOnly">Commits only</option>
-      <option value="releases" data-i18n="releasesOnly">Releases only</option>
-      <option value="both" data-i18n="both">Commits and releases</option>
-    </select>
-  </label>
-  <label><span data-i18n="interval">Interval, minutes</span><input name="interval_minutes" type="number" min="1" max="1440" step="1" value="5" required></label>
-</div>
-<label id="prerelease-field" hidden><input type="checkbox" name="include_prereleases"><span data-i18n="includePrereleases">Include pre-releases (beta, RC)</span></label>
-<label id="mode-field"><span data-i18n="whichBranches">Branches to watch</span>
-  <select name="mode">
-    <option value="all" data-i18n="allBranches">All branches</option>
-    <option value="default" data-i18n="defaultBranchOption">Default branch</option>
-    <option value="branch" data-i18n="chooseBranch">Choose a branch</option>
-  </select>
-</label>
-<div id="branch-field" hidden><label><span data-i18n="branch">Branch</span><select name="branch" aria-describedby="branch-status" disabled><option value="" data-i18n="enterRepoFirst">Enter a repository URL first</option></select></label><p id="branch-status" class="field-help" role="status"><span data-i18n="branchesAuto">Branches load automatically from GitHub.</span></p><button id="refresh-branches" type="button" class="button subtle"><span data-i18n="refreshBranches">↻ Refresh list</span></button></div><div class="notice"><span data-i18n="baseline">The first check saves the current state. Only new changes will be sent to Telegram.</span></div><p class="form-error" role="alert" hidden></p></div><div class="dialog-footer"><button type="button" class="button" data-close="repo-dialog"><span data-i18n="cancel">Cancel</span></button><button id="save-repo" type="submit" class="button primary"><span data-i18n="save">Save</span></button></div></form></dialog>
-<dialog id="settings-dialog" aria-labelledby="settings-title"><div class="dialog-head"><div><span class="eyebrow"><span data-i18n="connections">CONNECTIONS</span></span><h2 id="settings-title"><span data-i18n="settings">Settings</span></h2></div><button type="button" class="icon-button" data-close="settings-dialog" aria-label="Close" data-i18n-aria-label="close">×</button></div><div class="dialog-body"><form id="telegram-form"><h3><span data-i18n="telegramBot">Telegram bot</span></h3><p class="field-help"><span data-i18n-html="botHelp">Create a dedicated bot with <a href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">@BotFather</a>. Use its token only with this service.</span></p><label><span data-i18n="botToken">Bot token</span><input name="token" type="password" placeholder="123456789:AA…" autocomplete="new-password" maxlength="200"></label><p id="tg-token-note" class="field-help"><span data-i18n="tokenServer">The token is stored only on the server.</span></p><label><span data-i18n="telegramUsername">Your Telegram username</span><input name="username" placeholder="@username" autocomplete="off" maxlength="33" required></label><div class="notice"><span data-i18n-html="bindHelp">After saving, send <code>/start</code> to the bot from your account. Other users and group chats are ignored.</span></div><p class="form-error" role="alert" hidden></p><div class="form-actions"><button id="tg-disconnect" type="button" class="button danger subtle" data-action="disconnect" hidden><span data-i18n="disconnect">Disconnect</span></button><button type="submit" class="button primary"><span data-i18n="saveTelegram">Save Telegram</span></button></div></form><hr><form id="github-form"><h3><span data-i18n="githubAccess">GitHub access</span></h3><p class="field-help"><span data-i18n-html="githubHelp">A token enables private repositories and more frequent checks. For selected repositories, <code>Contents: Read-only</code> is enough.</span></p><label>GitHub Personal Access Token<input name="token" type="password" placeholder="github_pat_…" autocomplete="new-password" maxlength="300"></label><p id="gh-token-note" class="field-help"><span data-i18n="githubPublic">Public repositories are available without a token.</span></p><p class="form-error" role="alert" hidden></p><div class="form-actions"><button id="gh-remove" type="button" class="button subtle danger" data-action="remove-github" hidden><span data-i18n="removeToken">Remove token</span></button><button type="submit" class="button"><span data-i18n="saveGithub">Save GitHub</span></button></div></form><div id="rate-info" class="field-help"></div></div></dialog>
-<dialog id="confirm-dialog" aria-labelledby="confirm-title"><form id="confirm-form"><div class="dialog-head"><h2 id="confirm-title"><span data-i18n="confirmRemove">Remove repository?</span></h2></div><div class="dialog-body"><p id="confirm-text"></p><p class="form-error" role="alert" hidden></p></div><div class="dialog-footer"><button type="button" class="button" data-close="confirm-dialog"><span data-i18n="cancel">Cancel</span></button><button type="submit" class="button danger"><span data-i18n="remove">Remove</span></button></div></form></dialog>
-<div id="toast" class="toast" role="status" hidden></div>
-</body></html>
+  <header class="topbar">
+    <div class="wrap topbar-inner">
+      <a class="brand" href="#overview"><span class="mark"><i class="icon git-branch"></i></span>Git Watch</a>
+      <nav data-i18n-aria-label="navigation">
+        <a href="#overview" id="nav-overview" aria-current="page"><i class="icon layout-dashboard"></i><span data-i18n="overview">Overview</span></a>
+        <a href="#activity" id="nav-activity"><i class="icon history"></i><span data-i18n="history">Activity</span></a>
+      </nav>
+      <div class="topbar-actions">
+        <button id="tg-settings-button" data-action="telegram" class="tg-shortcut" aria-label="Telegram">
+          <i class="icon telegram"></i><span>Telegram</span><span class="dot" id="tg-light"></span>
+        </button>
+        <span class="divider"></span>
+        <label class="locale"><i class="icon globe"></i>
+          <select id="language-select" data-i18n-aria-label="language">
+            <option value="en" lang="en">EN</option><option value="ru" lang="ru">RU</option>
+          </select>
+          <i class="icon chevron-down"></i>
+        </label>
+        <button class="icon-button" data-action="settings" data-i18n-title="settings" data-i18n-aria-label="settings"><i class="icon settings"></i></button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <section class="hero">
+      <div class="statusline"><span class="dot" id="service-light"></span><span id="service-status" data-i18n="connecting">Connecting…</span></div>
+      <h1 id="page-title" tabindex="-1" data-i18n="heading">Repositories</h1>
+      <div class="stats" data-i18n-aria-label="summary">
+        <div><i class="icon radio"></i><strong id="stat-active">—</strong><span data-i18n="watching">Active</span></div>
+        <div><i class="icon activity"></i><strong id="stat-events">—</strong><span data-i18n="changes24h">Changes in 24h</span></div>
+        <div><i class="icon bell"></i><strong id="stat-pending">—</strong><span data-i18n="pending">Queued</span></div>
+      </div>
+      <button class="icon-button" type="button" id="motion-toggle" data-i18n-title="pauseMotion" data-i18n-aria-label="pauseMotion"><i class="icon pause"></i></button>
+    </section>
+    <div id="global-error" role="alert" hidden></div>
+    <div id="stage">
+      <section id="overview-page" aria-labelledby="page-title">
+        <div class="toolbar">
+          <label class="search-field">
+            <i class="icon search"></i>
+            <input id="repo-search" type="search" autocomplete="off" data-i18n-placeholder="search" data-i18n-aria-label="search">
+            <kbd>/</kbd>
+          </label>
+          <label class="control select-field"><i class="icon list-filter"></i>
+            <select id="repo-filter" data-i18n-aria-label="tracking">
+              <option value="all" data-i18n="allModes">All modes</option>
+              <option value="releases" data-i18n="monitorReleases">Releases</option>
+              <option value="commits" data-i18n="monitorCommits">Commits</option>
+              <option value="both" data-i18n="both">Commits and releases</option>
+              <option value="paused" data-i18n="paused">Paused</option>
+              <option value="errors" data-i18n="needsAttention">Needs attention</option>
+            </select>
+            <i class="icon chevron-down"></i>
+          </label>
+          <div class="switcher">
+            <button type="button" data-view="cards" aria-pressed="true" data-i18n-title="cards" data-i18n-aria-label="cards"><i class="icon layout-dashboard"></i></button>
+            <button type="button" data-view="rows" aria-pressed="false" data-i18n-title="rows" data-i18n-aria-label="rows"><i class="icon menu"></i></button>
+          </div>
+          <button class="button secondary" id="check-all" data-action="check-all" disabled><i class="icon refresh-cw"></i><span data-i18n="checkAll">Check all</span></button>
+          <button class="button primary" data-action="add"><i class="icon plus"></i><span data-i18n="addRepository">Add repository</span></button>
+        </div>
+        <div id="repo-list" class="repo-list" aria-busy="true">
+          <div class="loading" data-i18n="waiting">Waiting for data…</div>
+        </div>
+        <div id="empty-repos" class="empty" hidden>
+          <i class="icon git-branch"></i><h2 data-i18n="emptyReposTitle"></h2><p data-i18n="emptyReposBody"></p>
+          <button class="button primary" data-action="add"><i class="icon plus"></i><span data-i18n="addRepository"></span></button>
+        </div>
+      </section>
+      <section id="activity-page" hidden aria-labelledby="page-title">
+        <div class="toolbar">
+          <label class="search-field">
+            <i class="icon search"></i>
+            <input id="event-search" type="search" autocomplete="off" data-i18n-placeholder="searchEvents" data-i18n-aria-label="searchEvents">
+            <kbd>/</kbd>
+          </label>
+          <label class="control select-field"><i class="icon list-filter"></i>
+            <select id="event-filter" data-i18n-aria-label="allEvents">
+              <option value="all" data-i18n="allEvents"></option>
+              <option value="releases" data-i18n="monitorReleases"></option>
+              <option value="commits" data-i18n="monitorCommits"></option>
+              <option value="pending" data-i18n="pendingEvents"></option>
+            </select>
+            <i class="icon chevron-down"></i>
+          </label>
+          <span id="activity-note" data-i18n="historyLimit"></span>
+        </div>
+        <div id="events-list"></div>
+        <div class="empty" id="empty-events" hidden>
+          <i class="icon history"></i><h2 data-i18n="emptyEventsTitle"></h2><p data-i18n="historyLocal"></p>
+        </div>
+      </section>
+      <div id="no-results" class="empty" hidden>
+        <i class="icon search"></i><h2 data-i18n="noResults"></h2><button class="button" data-action="reset" data-i18n="reset"></button>
+      </div>
+    </div>
+    <footer>
+      <span id="updated" data-i18n="waiting">Waiting for data…</span>
+      <button id="api-usage" data-action="github"><i class="icon github"></i><span>GitHub API</span></button>
+    </footer>
+  </main>
+  <dialog id="repo-dialog" aria-labelledby="repo-dialog-title">
+    <form id="repo-form">
+      <header class="dialog-head">
+        <i class="icon git-branch"></i><h2 id="repo-dialog-title" data-i18n="repoAdd"></h2>
+        <button type="button" class="icon-button" data-close="repo-dialog" data-i18n-aria-label="close"><i class="icon x"></i></button>
+      </header>
+      <div class="dialog-body">
+        <label><span data-i18n="githubUrl"></span><input name="url" required autocomplete="off" maxlength="300" placeholder="https://github.com/owner/repository"></label>
+        <p class="field-help" data-i18n="privateRepoHelp" id="private-hint"></p>
+        <label><span data-i18n="trackingName"></span><small data-i18n="optional"></small>
+          <input name="display_name" maxlength="80" autocomplete="off" data-i18n-placeholder="namePlaceholder" aria-describedby="name-hint">
+        </label>
+        <p class="field-help" data-i18n="nameHelp" id="name-hint"></p>
+        <div class="form-grid">
+          <label><span data-i18n="tracking"></span>
+            <select name="tracking">
+              <option value="commits" data-i18n="commitsOnly">Commits only</option>
+              <option value="releases" data-i18n="releasesOnly">Releases only</option>
+              <option value="both" data-i18n="both">Commits and releases</option>
+            </select>
+          </label>
+          <label><span data-i18n="interval"></span><input type="number" name="interval_minutes" min="1" max="1440" step="1" required value="5"></label>
+        </div>
+        <label class="check-field" id="prerelease-field" hidden><input name="include_prereleases" type="checkbox"><span data-i18n="includePrereleases"></span></label>
+        <label id="mode-field"><span data-i18n="whichBranches"></span>
+          <select name="mode">
+            <option value="all" data-i18n="allBranches"></option>
+            <option value="default" data-i18n="defaultBranchOption"></option>
+            <option value="branch" data-i18n="chooseBranch"></option>
+          </select>
+        </label>
+        <div id="branch-field" hidden>
+          <label><span data-i18n="branch"></span><select name="branch" aria-describedby="branch-status" disabled></select></label>
+          <div class="branch-aux">
+            <p id="branch-status" class="field-help" role="status"></p>
+            <button id="refresh-branches" type="button" class="text-button"><i class="icon refresh-cw"></i><span data-i18n="refreshBranches"></span></button>
+          </div>
+        </div>
+        <div class="notice"><i class="icon circle-help"></i><span data-i18n="baseline"></span></div>
+        <p class="form-error" role="alert" hidden></p>
+      </div>
+      <div class="dialog-footer">
+        <button type="button" class="button" data-close="repo-dialog" data-i18n="cancel"></button>
+        <button type="submit" class="button primary" id="save-repo"><i class="icon check"></i><span data-i18n="save"></span></button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <header class="dialog-head">
+      <i class="icon settings"></i><h2 id="settings-title" data-i18n="settings"></h2>
+      <button type="button" class="icon-button" data-close="settings-dialog" data-i18n-aria-label="close"><i class="icon x"></i></button>
+    </header>
+    <div class="dialog-body">
+      <div class="connection-tabs">
+        <button data-section="telegram" aria-controls="telegram-form" aria-pressed="true"><i class="icon telegram"></i>Telegram</button>
+        <button data-section="github" aria-controls="github-form" aria-pressed="false"><i class="icon github"></i>GitHub</button>
+      </div>
+      <form id="telegram-form">
+        <div class="connection">
+          <div class="conn-heading"><h3 data-i18n="telegramBot"></h3><span class="badge" id="tg-badge"></span></div>
+          <div id="tg-content"></div>
+          <div class="form-actions" id="tg-buttons">
+            <a id="bot-link" class="text-button" target="_blank" rel="noopener noreferrer" hidden><span data-i18n="openBot"></span><i class="icon arrow-up-right"></i></a>
+            <button type="button" id="tg-test" data-action="test" class="text-button" hidden><i class="icon send"></i><span data-i18n="sendTest"></span></button>
+          </div>
+        </div>
+        <p class="field-help" data-i18n-html="botHelp"></p>
+        <label><span data-i18n="botToken"></span><input name="token" type="password" placeholder="123456789:AA…" autocomplete="new-password" maxlength="200"></label>
+        <p id="tg-token-note" class="field-help"></p>
+        <label><span data-i18n="telegramUsername"></span><input name="username" placeholder="@username" autocomplete="off" maxlength="33" required></label>
+        <div class="notice"><i class="icon shield-check"></i><span data-i18n-html="bindHelp"></span></div>
+        <p class="form-error" role="alert" hidden></p>
+        <div class="form-actions">
+          <button type="button" class="text-button danger" id="tg-disconnect" data-action="disconnect" data-i18n="disconnect" hidden></button>
+          <button type="submit" class="button primary" data-i18n="saveTelegram"></button>
+        </div>
+      </form>
+      <form id="github-form" hidden>
+        <h3 data-i18n="githubAccess"></h3>
+        <p class="field-help" data-i18n-html="githubHelp"></p>
+        <label><span data-i18n="githubToken"></span><input name="token" type="password" placeholder="github_pat_…" autocomplete="new-password" maxlength="300"></label>
+        <p class="field-help" id="gh-token-note"></p>
+        <div class="notice" id="rate-panel"><i class="icon activity"></i><span id="rate-info"></span></div>
+        <p class="form-error" role="alert" hidden></p>
+        <div class="form-actions">
+          <button type="button" id="gh-remove" class="text-button danger" data-action="remove-github" data-i18n="removeToken" hidden></button>
+          <button type="submit" class="button primary" data-i18n="saveGithub"></button>
+        </div>
+      </form>
+      <small class="credits"><span data-i18n="assets"></span> · <a href="https://www.solarsystemscope.com/textures/" target="_blank" rel="noopener noreferrer">Solar System Scope</a> · <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a></small>
+    </div>
+  </dialog>
+  <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+    <form id="confirm-form">
+      <div class="dialog-head"><i class="icon trash-2"></i><h2 id="confirm-title" data-i18n="confirmRemove"></h2></div>
+      <div class="dialog-body"><p id="confirm-text"></p><p class="form-error" role="alert" hidden></p></div>
+      <div class="dialog-footer">
+        <button type="button" class="button" data-close="confirm-dialog" data-i18n="cancel" autofocus></button>
+        <button type="submit" class="button danger" data-i18n="remove"></button>
+      </div>
+    </form>
+  </dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

@@ -52,6 +52,14 @@ def validate_repo(body):
     return name, mode, branch, interval
 
 
+def validate_display_name(value):
+    if isinstance(value, str):
+        value = value.strip()
+        if len(value) <= 80 and not re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]', value):
+            return value
+    raise InputError('Имя отслеживания должно быть одной строкой до 80 символов.')
+
+
 def tracking_options(body, previous=None):
     previous = previous or {}
     tracking = body.get('tracking', previous.get('tracking', 'commits'))
@@ -216,11 +224,19 @@ class Telegram:
         return data['result']
 
 
+def repo_title(repo):
+    label = repo.get('display_name')
+    name = repo['full_name']
+    if not label:
+        return name.rsplit('/', 1)[-1]
+    return f'{label} ({name})' if label != name else name
+
+
 def event_text(event):
     esc = lambda s: html.escape(str(s), quote=True)
     if event['kind'] in ('release', 'prerelease'):
         title = 'Новый релиз' if event['kind'] == 'release' else 'Предварительный релиз'
-        lines = [f'<b>{title}</b> · <code>{esc(event["tag"])}</code>', esc(event['full_name'])]
+        lines = [f'<b>{title}</b> · <code>{esc(event["tag"])}</code>', esc(repo_title(event))]
         if event['summary']:
             lines.append('\n' + esc(event['summary']))
         downloads = json.loads(event['downloads'])
@@ -231,7 +247,7 @@ def event_text(event):
         lines.append(f'\n<a href="{esc(event["url"])}">Релиз и все файлы на GitHub →</a>')
         return '\n'.join(lines)
     titles = {'push':'Новый пуш', 'rewrite':'История ветки изменена', 'branch_created':'Новая ветка', 'branch_deleted':'Ветка удалена'}
-    lines = ['<b>'+titles.get(event['kind'],'Изменения в репозитории')+'</b>', esc(event['full_name']), 'Ветка: <code>'+esc(event['branch'])+'</code>']
+    lines = ['<b>'+titles.get(event['kind'],'Изменения в репозитории')+'</b>', esc(repo_title(event)), 'Ветка: <code>'+esc(event['branch'])+'</code>']
     if event.get('commit_count') is not None:
         lines.append('Новых коммитов: '+str(event['commit_count']))
     if event.get('summary'):

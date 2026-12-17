@@ -67,6 +67,20 @@ class MonitorTests(unittest.TestCase):
         self.check(repo_id,{'main':A})
         self.assertEqual(self.w.store.events()[0]['kind'],'branch_created')
 
+    def test_telegram_status_and_push_use_escaped_label_but_keep_github_identity(self):
+        settings = self.configure(telegram_token='test', username='owner', chat_id=123)
+        repo_id = self.add(display_name='Docs <A> & B')
+        self.w.process_update(self.message(text='/status'), settings)
+        expected = 'Docs &lt;A&gt; &amp; B (owner/project)'
+        self.assertIn(expected, self.w._send.call_args.args[1])
+        self.check(repo_id, {'main':A})
+        self.check(repo_id, {'main':B})
+        self.w.github.details.assert_called_once_with('owner/project', A, B)
+        self.w.deliver_once()
+        text = self.w._send.call_args.args[1]
+        self.assertIn(expected, text)
+        self.assertIn('https://github.com/owner/project/compare/', text)
+
     def test_branch_create_delete_and_rewrite(self):
         repo_id=self.add()
         self.check(repo_id,{'main':A,'old':C})

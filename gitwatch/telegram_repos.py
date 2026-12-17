@@ -4,7 +4,7 @@ import re
 import time
 from urllib.parse import quote
 
-from .clients import InputError, RemoteError, parse_repo, validate_repo
+from .clients import InputError, RemoteError, parse_repo, repo_title, validate_repo
 
 MAIN_KEYBOARD = [['➕ Добавить репозиторий'], ['📊 Статус', '↻ Проверить']]
 MODE_KEYBOARD = [['Только коммиты', 'Только релизы'], ['Коммиты и релизы'], ['Отмена']]
@@ -208,7 +208,7 @@ class RepositoryDialogue:
                 scope = '' if repo['tracking'] == 'releases' else '\nВетки: ' + html.escape(mode)
                 if repo['tracking'] != 'commits':
                     scope += '\nРелизы: ' + ('включая предварительные' if repo['include_prereleases'] else 'только стабильные')
-                completed_reply = ('<b>Репозиторий добавлен</b>\n' + html.escape(repo['full_name'])
+                completed_reply = ('<b>Репозиторий добавлен</b>\n' + html.escape(repo_title(repo))
                     + scope + f'\nИнтервал: {minutes} мин'
                     + '\n\nУже доступен на сайте. Первый опрос запомнит текущее состояние; затем начнут приходить новые изменения.')
         except (InputError, RemoteError) as exc:

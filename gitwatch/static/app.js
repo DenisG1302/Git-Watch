@@ -5,14 +5,10 @@ let preferenceStorage;
 try { preferenceStorage = window.localStorage; } catch { /* Storage may be disabled. */ }
 const i18n = GitWatchI18n.create({storage:preferenceStorage,languages:navigator.languages || [navigator.language]});
 const t = i18n.t;
-function translatedEmpty(markup) {
-  const container=document.createElement('div');container.innerHTML=markup;i18n.apply(container);return container.innerHTML;
-}
 const shortTime=value=>value?new Date(value*1000).toLocaleString(i18n.locale,{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):t('never');
 const intervalLabel=minutes=>minutes%60===0?t('hours',{count:minutes/60}):t('minutes',{count:minutes});
 let state=null,refreshBusy=false,refreshQueued=false,toastTimer,settingsRevision=0,editingRepo=null,deleteId=null;
 let branchTimer=null,branchWanted='',repoSaving=false;
-const emptyRepos=$('#repo-list').innerHTML,emptyEvents=$('#events-list').innerHTML;
 const kinds={push:'push',rewrite:'rewrite',branch_created:'branchCreated',branch_deleted:'branchDeleted',release:'release',prerelease:'prerelease'};
 const deliveries={pending:['queued','warning'],sent:['sent','good'],disabled:['telegramDisabled',''],skipped:['skipped','']};
 async function api(path,method='GET',body){
@@ -23,64 +19,297 @@ async function api(path,method='GET',body){
   if(!response.ok)throw new Error(data.error||t('requestError'));
   return data;
 }
-function toast(message,error=false){clearTimeout(toastTimer);const node=$('#toast');node.textContent=message;node.className='toast'+(error?' error':'');node.hidden=false;toastTimer=setTimeout(()=>node.hidden=true,5000);}
+function toast(message,error=false){clearTimeout(toastTimer);const node=$('#toast');(document.querySelector('dialog[open]')||document.body).append(node);node.textContent=message;node.className='toast'+(error?' error':'');node.hidden=false;toastTimer=setTimeout(()=>node.hidden=true,5000);}
 function errorIn(form,error){const node=$('.form-error',form);node.textContent=error?.message||'';node.hidden=!error;}
 async function submit(form,action){
   const buttons=[...form.querySelectorAll('button')];buttons.forEach(b=>b.disabled=true);errorIn(form,null);
   try{await action();await refresh();}catch(error){errorIn(form,error);}finally{buttons.forEach(b=>b.disabled=false);}
 }
-function nextCheck(repo){if(!repo.enabled)return t('paused');if(repo.checking)return t('checkingGithub');const retry=Math.max(repo.next_check,state.github.retry_at||0);const seconds=Math.ceil(retry-state.now);return seconds<=0?t('checkQueued'):seconds<60?t('inSeconds',{count:seconds}):t('inMinutes',{count:Math.ceil(seconds/60)});}
-function trackingLabel(repo,branchLabel){
-  const parts=[];
-  if(repo.tracking!=='releases')parts.push('⑂ '+branchLabel);
-  if(repo.tracking && repo.tracking!=='commits'){
-    const label=t(repo.include_prereleases?'previews':'stable');
-    parts.push(label+(repo.latest_tag?' · '+repo.latest_tag:''));
-  }
-  return parts.map(part=>'<span class="branch-count">'+esc(part)+'</span>').join('');
+function nextCheck(repo){
+  if(!repo.enabled)return t('paused');
+  if(repo.checking)return t('checkingGithub');
+  if(repo.last_error)return t('needsAttention');
+  if(!repo.initialized)return t('firstCheck');
+  const retry=Math.max(repo.next_check,state.github.retry_at||0);
+  const seconds=Math.ceil(retry-state.now);
+  if(seconds<=0)return t('checkQueued');
+  return t('next')+' '+(seconds<60?t('nextSec',{count:seconds}):t('nextMin',{count:Math.ceil(seconds/60)}));
 }
+
+const icon=name=>'<i aria-hidden="true" class="icon '+name+'"></i>';
+const planet=id=>'<span class="planet p'+(Number(id||0)%9)+'" aria-hidden="true"></span>';
+const isRelease=e=>e.kind==='release'||e.kind==='prerelease';
+const titleOf=repo=>repo.display_name||repo.full_name.split('/')[1]||repo.full_name;
+const canonical=repo=>repo.display_name&&repo.display_name!==repo.full_name?repo.display_name+' ('+repo.full_name+')':repo.full_name;
+const controls=document.querySelectorAll('[data-view]');
+const currentPage=()=>location.hash==='#activity'?'activity':'overview';
+let view='cards',lastEvents='',lastLanguage='',activeMenu=null;
+try{if(preferenceStorage?.getItem('gitwatch.view')==='rows')view='rows';}catch{}
+
+function repoInfo(repo){
+  const sections=[];
+  const branches=Object.keys(repo.heads||{});
+  if(repo.tracking!=='commits'){
+    const label=repo.include_prereleases?t('releasePreviews'):t('monitorReleases');
+    const version=repo.latest_tag?'<a class="version" href="'+esc(repo.url+'/releases/tag/'+encodeURIComponent(repo.latest_tag))+'" target="_blank" rel="noopener noreferrer">'+esc(repo.latest_tag)+'</a>':'';
+    sections.push('<span class="scope" title="'+esc(t(repo.include_prereleases?'previews':'stable'))+'">'+icon('tag')+esc(label)+version+'</span>');
+  }
+  if(repo.tracking!=='releases'){
+    let label=repo.mode==='all'?t('allBranches')+(repo.initialized?' · '+branches.length:''):repo.mode==='default'?(branches[0]||t('defaultBranch')):repo.branch;
+    sections.push('<span class="scope" title="'+esc(label)+'">'+icon('git-branch')+'<span>'+esc(label)+'</span></span>');
+  }
+  sections.push('<span class="interval" title="'+esc(t('every',{interval:intervalLabel(repo.interval_minutes)}))+'">'+icon('clock-3')+esc(intervalLabel(repo.interval_minutes))+'</span>');
+  return sections.join('');
+}
+
+function repoAction(action,id,symbol,label,title,disabled=false){
+  return '<button class="icon-button" data-action="'+action+'" data-id="'+id+'" aria-label="'+esc(label)+'" title="'+esc(title)+'"'+(disabled?' disabled':'')+'>'+icon(symbol)+'</button>';
+}
+
+function repoMarkup(repo){
+  const id=repo.id, name=titleOf(repo), label={name:canonical(repo)};
+  const toggle=repo.enabled?'pause':'resume';
+  return '<div class="repo-top">'+planet(id)
+    +'<div class="repo-identity"><a class="repo-title" href="'+esc(repo.url)+'" title="'+esc(canonical(repo))+'" target="_blank" rel="noopener noreferrer">'
+    +'<span>'+esc(name)+'</span>'+icon('arrow-up-right')+'</a>'
+    +'<div class="repo-path" title="'+esc(repo.full_name)+'">'+esc(repo.full_name)+'</div></div></div>'
+    +'<div class="more"><button class="icon-button" data-action="more" data-id="'+id+'" aria-expanded="false" aria-controls="options-'+id+'" aria-label="'+esc(t('actions',label))+'">'+icon('ellipsis')+'</button>'
+    +'<div class="options" id="options-'+id+'" hidden>'
+    +'<button data-action="edit" data-id="'+id+'">'+icon('pencil')+t('edit')+'</button>'
+    +'<a href="'+esc(repo.url)+'" target="_blank" rel="noopener noreferrer">'+icon('github')+t('onGithub')+'</a>'
+    +'<button class="danger" data-action="delete" data-id="'+id+'">'+icon('trash-2')+t('remove')+'</button></div></div>'
+    +'<div class="repo-meta">'+repoInfo(repo)+'</div>'
+    +(repo.last_error?'<div class="repo-message">'+esc(repo.last_error)+'</div>':'')
+    +'<div class="repo-bottom"><span class="repo-status" tabindex="0"><span class="dot"></span><span class="next"></span>'
+    +'<span class="last"></span></span><div class="repo-controls">'
+    +repoAction('check',id,'refresh-cw',t('checkRepo',label),t('checkNow'),!repo.enabled)
+    +repoAction('toggle',id,repo.enabled?'pause':'play',t(toggle+'Repo',label),t(toggle))
+    +'</div></div>';
+}
+
 function eventRow(event){
   const delivery=deliveries[event.delivery]||['',''];
-  const release=event.kind==='release'||event.kind==='prerelease';
-  const icon=release?'↑':event.kind==='branch_deleted'?'−':'⑂';
-  const info=release?'<code>'+esc(event.tag)+'</code>':'⑂ '+esc(event.branch)
+  const release=isRelease(event);
+  const url=esc(event.url);
+  const info=release?'<code>'+esc(event.tag)+'</code>':icon('git-branch')+esc(event.branch)
     +(event.sha?' · <code>'+esc(event.sha.slice(0,8))+'</code>':'')
-    +(event.commit_count!==null?' · '+esc(t('commits',{count:event.commit_count})):'');
-  let details='<div class="event-detail">'+info+'</div>';
-  if(event.summary)details+='<div class="event-detail'+(release?' release-notes':'')+'">'+esc(event.summary)+'</div>';
-  if(release && event.downloads?.length){
-    const links=event.downloads.map(asset=>'<a href="'+esc(asset.url)+'" target="_blank" rel="noopener noreferrer">'+esc(asset.name)+'</a>');
-    details+='<div class="event-detail release-downloads">'+esc(t('downloads'))+' '+links.join('')+'</div>';
+    +(event.commit_count!==null?' · '+esc(t('commits',{count:event.commit_count})):'' );
+  let details='<div class="event-detail">'+icon(release?'tag':'git-commit-horizontal')+esc(t(kinds[event.kind]||'changes'))+info+'</div>';
+  if(event.summary){
+    const body='<div class="event-summary">'+esc(event.summary)+'</div>';
+    details+=body;
+    if(event.summary.length>180||event.summary.split('\n').length>3){
+      details+='<button class="text-button expand" data-action="expand" aria-expanded="false">'+t('showMore')+'</button>';
+    }
   }
-  if(event.error)details+='<div class="event-detail">'+esc(event.error)+'</div>';
-  return '<article class="event-row"><span class="event-icon" aria-hidden="true">'+icon+'</span>'
-    +'<div><div class="event-title">'+esc(t(kinds[event.kind]||'changes'))+' · <a href="'+esc(event.url)
-    +'" target="_blank" rel="noopener noreferrer">'+esc(event.full_name)+'</a></div>'+details+'</div>'
-    +'<div class="event-time"><time>'+shortTime(event.created)+'</time><span class="badge '+delivery[1]+'">'
-    +(delivery[0]?esc(t(delivery[0])):'—')+'</span></div></article>';
+  if(release&&event.downloads?.length){
+    const links=event.downloads.map(asset=>'<a href="'+esc(asset.url)+'" target="_blank" rel="noopener noreferrer">'+icon('download')+esc(asset.name)+'</a>');
+    details+='<div class="release-downloads">'+links.join('')+'</div>';
+  }
+  if(event.error)details+='<div class="repo-message">'+esc(event.error)+'</div>';
+  return '<article class="event-row" data-event="'+event.id+'">'+planet(event.repo_id)
+    +'<div class="event-content"><a class="repo-title" href="'+url+'" title="'+esc(event.full_name)+'" target="_blank" rel="noopener noreferrer">'+esc(titleOf(event))+icon('arrow-up-right')+'</a>'
+    +'<div class="repo-path">'+esc(event.full_name)+'</div>'
+    +details+'</div><div class="event-time"><time>'+shortTime(event.created)+'</time><span class="delivery '+delivery[1]+'">'
+    +(event.delivery==='sent'?icon('check-check'):'')+(delivery[0]?esc(t(delivery[0])):'—')+'</span></div></article>';
 }
+
+function closeMenu(restore=false){
+  if(!activeMenu)return;
+  const trigger=activeMenu;
+  activeMenu=null;
+  trigger.setAttribute('aria-expanded','false');
+  trigger.nextElementSibling.hidden=true;
+  trigger.closest('article').classList.remove('menu-open');
+  if(restore)trigger.focus({preventScroll:true});
+}
+
+function toggleMenu(trigger){
+  const wasOpen=activeMenu===trigger;
+  closeMenu();
+  if(wasOpen)return;
+  activeMenu=trigger;
+  trigger.setAttribute('aria-expanded','true');
+  trigger.closest('article').classList.add('menu-open');
+  const menu=trigger.nextElementSibling;
+  menu.hidden=false;
+  const rect=trigger.getBoundingClientRect();
+  menu.classList.toggle('above',rect.bottom+menu.offsetHeight+12>innerHeight && rect.top>menu.offsetHeight+12);
+  menu.querySelector('button').focus({preventScroll:true});
+}
+document.addEventListener('pointerdown',e=>{if(!e.target.closest('.more'))closeMenu();});
+document.addEventListener('focusin',e=>{if(activeMenu&&!activeMenu.parentNode.contains(e.target))closeMenu();});
+document.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&activeMenu){e.preventDefault();closeMenu(true);}
+  if(e.key==='/'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!document.querySelector('dialog[open]')&&!e.target.matches('input,textarea,select')){
+    e.preventDefault();
+    $(currentPage()==='activity'?'#event-search':'#repo-search').focus();
+  }
+});
+
+const revealObserver='IntersectionObserver' in window?new IntersectionObserver(entries=>{
+  for(const entry of entries){
+    if(!entry.isIntersecting)continue;
+    revealObserver.unobserve(entry.target);
+    if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
+      entry.target.animate([{opacity:0,transform:'translateY(12px)'},{opacity:1,transform:'translateY(0)'}],
+        {duration:420,delay:entry.target.revealDelay||0,fill:'backwards',easing:'cubic-bezier(.2,.72,.24,1)'});
+    }
+  }
+},{rootMargin:'0px 0px 28px'}):null;
+
+function renderRepos(){
+  const list=$('#repo-list');
+  list.setAttribute('aria-busy','false');
+  const available=new Map([...list.querySelectorAll('article')].map(el=>[el.dataset.repo,el]));
+  list.querySelector('.loading')?.remove();
+  let index=0;
+  for(const repo of state.repos){
+    const id=String(repo.id);
+    let node=available.get(id);
+    if(!node){
+      node=document.createElement('article');
+      node.className='repo-row';
+      node.dataset.repo=id;
+      node.revealDelay=index<6?(index%3)*45:0;
+      list.insertBefore(node,list.children[index]||null);
+      revealObserver?.observe(node);
+    }
+    available.delete(id);
+    const signature=JSON.stringify([i18n.language,repo.revision,repo.full_name,repo.display_name,repo.latest_tag,repo.enabled,repo.tracking,repo.initialized,repo.last_error,Object.keys(repo.heads||{})]);
+    if(node.renderKey!==signature){
+      const focused=node.contains(document.activeElement)?document.activeElement.dataset.action:null;
+      if(activeMenu&&node.contains(activeMenu))closeMenu();
+      node.innerHTML=repoMarkup(repo);
+      node.renderKey=signature;
+      if(focused)node.querySelector('[data-action="'+focused+'"]')?.focus({preventScroll:true});
+    }
+    node.dataset.status=!repo.enabled?'paused':repo.checking?'checking':repo.last_error?'error':!repo.initialized?'pending':'active';
+    $('.next',node).textContent=nextCheck(repo);
+    $('.last',node).textContent=t('lastChecked',{time:shortTime(repo.last_checked)});
+    index++;
+  }
+  for(const node of available.values()){
+    revealObserver?.unobserve(node);
+    if(activeMenu&&node.contains(activeMenu))closeMenu();
+    node.remove();
+  }
+  $('#empty-repos').hidden=!!state.repos.length;
+}
+
+function renderEvents(){
+  const key=JSON.stringify(state.events);
+  if(key===lastEvents&&lastLanguage===i18n.language)return;
+  const list=$('#events-list');
+  const expanded=[...list.querySelectorAll('.expanded')].map(n=>n.dataset.event);
+  for(const item of list.children)revealObserver?.unobserve(item);
+  list.innerHTML=state.events.map(eventRow).join('');
+  for(const item of list.children){
+    if(expanded.includes(item.dataset.event))expandEvent($('.expand',item));
+    if(!lastEvents||item.offsetTop>window.scrollY+innerHeight)revealObserver?.observe(item);
+  }
+  lastEvents=key;lastLanguage=i18n.language;
+  $('#empty-events').hidden=!!state.events.length;
+}
+function expandEvent(button){
+  if(!button)return;
+  const expanded=button.closest('.event-row').classList.toggle('expanded');
+  button.setAttribute('aria-expanded',String(expanded));
+  button.textContent=t(expanded?'showLess':'showMore');
+}
+function filterPage(){
+  if(!state)return;
+  const activity=currentPage()==='activity';
+  const query=$(activity?'#event-search':'#repo-search').value.trim().toLowerCase();
+  const filter=$(activity?'#event-filter':'#repo-filter').value;
+  const items=activity?state.events:state.repos;
+  const children=$(activity?'#events-list':'#repo-list').children;
+  let count=0;
+  items.forEach((item,index)=>{
+    const matchesText=!query||[item.full_name,item.display_name,item.latest_tag,item.tag,item.branch,item.summary].some(v=>v?.toLowerCase().includes(query));
+    const matchesFilter=filter==='all'||(activity?
+      (filter==='pending'?item.delivery==='pending':isRelease(item)===(filter==='releases')):
+      (filter==='paused'?!item.enabled:filter==='errors'?!!item.last_error:filter==='both'?item.tracking==='both':item.tracking===filter||item.tracking==='both'));
+    children[index].hidden=!matchesText||!matchesFilter;
+    if(!children[index].hidden)count++;
+  });
+  $('#no-results').hidden=!items.length||count>0;
+}
+function switchPage(animate=false){
+  closeMenu();
+  const activity=currentPage()==='activity';
+  $('#overview-page').hidden=activity;$('#activity-page').hidden=!activity;
+  $('#page-title').dataset.i18n=activity?'headingHistory':'heading';
+  $('#page-title').textContent=t($('#page-title').dataset.i18n);
+  document.title='Git Watch · '+$('#page-title').textContent;
+  for(const a of document.querySelectorAll('nav a')){
+    if(a.hash==='#'+currentPage())a.setAttribute('aria-current','page');
+    else a.removeAttribute('aria-current');
+  }
+  if(activity&&state)renderEvents();
+  filterPage();
+  if(animate){
+    window.scrollTo({top:0,behavior:'instant'});
+    $('#page-title').focus({preventScroll:true});
+    if(!matchMedia('(prefers-reduced-motion: reduce)').matches){
+      for(const node of [$('#stage'),$('#page-title')])node.animate([{opacity:0,transform:'translateY(9px)'},{opacity:1,transform:'translateY(0)'}],{duration:320,easing:'cubic-bezier(.2,.72,.24,1)'});
+    }
+  }
+}
+function setView(value){
+  view=value;
+  $('#repo-list').classList.toggle('compact',view==='rows');
+  for(const button of controls)button.setAttribute('aria-pressed',String(button.dataset.view===view));
+}
+for(const button of controls)button.addEventListener('click',()=>{
+  if(button.dataset.view===view)return;
+  setView(button.dataset.view);
+  try{preferenceStorage?.setItem('gitwatch.view',view);}catch{}
+  if(!matchMedia('(prefers-reduced-motion: reduce)').matches)$('#repo-list').animate([{opacity:.4},{opacity:1}],{duration:240});
+});
+for(const input of document.querySelectorAll('.toolbar input,.toolbar select'))input.addEventListener('input',filterPage);
+window.addEventListener('hashchange',()=>switchPage(true));
+setView(view);
+
 function render(){
-  $('#stat-active').textContent=state.stats.active;$('#stat-events').textContent=state.stats.events;$('#stat-pending').textContent=state.stats.pending;
-  $('#repo-count').textContent=state.repos.length;$('#check-all').disabled=!state.stats.active;
-  $('#service-status').textContent=state.running?t('running'):t('stopped');$('#service-status').className='service-pill'+(state.running?' live':'');
-  $('#repo-list').innerHTML=state.repos.length?state.repos.map(repo=>{
-    const [owner,...rest]=repo.full_name.split('/');
-    const branches=Object.keys(repo.heads||{});const mode=repo.mode==='all'?`${t('allBranches')}${repo.initialized?' · '+branches.length:''}`:repo.mode==='default'?`${t('defaultBranch')}${branches[0]?' · '+branches[0]:''}`:repo.branch;
-    const badge=!repo.enabled?[t('paused'),'']:repo.checking?[t('checking'),'']:repo.last_error?[t('needsAttention'),'bad']:repo.initialized?[t('watchingBadge'),'good']:[t('firstCheck'),'warning'];
-    return `<article class="repo-row"><div class="repo-top"><div><a class="repo-title" href="${esc(repo.url)}" target="_blank" rel="noopener noreferrer"><span class="repo-owner">${esc(owner)} / </span>${esc(rest.join('/'))}</a><div class="repo-meta">${trackingLabel(repo,mode)}<span>${esc(t('every',{interval:intervalLabel(repo.interval_minutes)}))}</span></div></div><div class="repo-controls"><button class="icon-button" data-action="check" data-id="${repo.id}" title="${esc(t('checkNow'))}" aria-label="${esc(t('checkRepo',{name:repo.full_name}))}" ${!repo.enabled?'disabled':''}>↻</button><button class="icon-button" data-action="toggle" data-id="${repo.id}" title="${repo.enabled?t('pause'):t('resume')}" aria-label="${repo.enabled?t('pause'):t('resume')} ${esc(repo.full_name)}">${repo.enabled?'Ⅱ':'▷'}</button><button class="icon-button" data-action="edit" data-id="${repo.id}" title="${esc(t('settings'))}" aria-label="${esc(t('repoSettings',{name:repo.full_name}))}">⚙</button><button class="icon-button" data-action="delete" data-id="${repo.id}" title="${esc(t('remove'))}" aria-label="${esc(t('removeRepo',{name:repo.full_name}))}">×</button></div></div>${repo.last_error?`<div class="repo-message">${esc(repo.last_error)}</div>`:''}<div class="repo-bottom"><span class="badge ${badge[1]}">${badge[0]}</span><span title="${esc(t('lastChecked',{time:shortTime(repo.last_checked)}))}">${esc(nextCheck(repo))} · ${shortTime(repo.last_checked)}</span></div></article>`;
-  }).join(''):translatedEmpty(emptyRepos);
+  const stats={'#stat-active':state.stats.active+' / '+state.repos.length,'#stat-events':state.stats.events,'#stat-pending':state.stats.pending};
+  for(const [selector,value] of Object.entries(stats)){
+    const el=$(selector);
+    if(el.textContent!==String(value)){
+      el.textContent=value;
+      if(!matchMedia('(prefers-reduced-motion: reduce)').matches)el.animate([{opacity:.4,transform:'translateY(3px)'},{opacity:1,transform:'translateY(0)'}],{duration:280});
+    }
+  }
+  $('#check-all').disabled=!state.stats.active||$('#check-all').classList.contains('busy');
+  $('#service-status').textContent=state.running?t('running'):t('stopped');
+  $('#service-light').className='dot'+(state.running?' live':'');
+  renderRepos();
+  if(currentPage()==='activity')renderEvents();
+  filterPage();
   const tg=state.settings.telegram;
-  $('#tg-badge').textContent=tg.error?t('connectionError'):tg.connected?t('connected'):tg.configured?t('waitingStart'):t('notConfigured');
-  $('#tg-badge').className='badge '+(tg.error?'bad':tg.connected?'good':tg.configured?'warning':'');
-  $('#tg-content').innerHTML=tg.configured?`<div class="username">@${esc(tg.username)}</div><p>${tg.connected?t('botConnected'):t('botWaiting')}</p>${tg.error?`<p class="repo-message">${esc(tg.error)}</p>`:''}`:'<h3>'+t('telegramPitch')+'</h3><p>'+t('telegramIntro')+'</p>';
+  const tgStatus=t(tg.error?'connectionError':tg.connected?'connected':tg.configured?'waitingStart':'notConfigured');
+  $('#tg-badge').textContent=tgStatus;
+  $('#tg-badge').className='badge '+(tg.error?'bad':tg.connected?'good':'');
+  $('#tg-light').className='dot '+(tg.error?'bad':tg.connected?'live':'');
+  $('#tg-settings-button').title='Telegram · '+tgStatus;
+  $('#tg-settings-button').setAttribute('aria-label','Telegram · '+tgStatus);
+  $('#tg-content').innerHTML=tg.configured?'<div class="username">@'+esc(tg.username)+'</div><p>'+t(tg.connected?'botConnected':'botWaiting')+'</p>':'<p>'+t('telegramIntro')+'</p>';
+  if(tg.error)$('#tg-content').innerHTML+='<p class="repo-message">'+esc(tg.error)+'</p>';
   if(tg.proxy_enabled)$('#tg-content').innerHTML+='<span class="badge">'+t('viaProxy')+'</span>';
-  $('#tg-settings-button').textContent=tg.configured?t('botSettings'):t('connectTelegram');
-  $('#bot-link').hidden=!tg.bot_username;$('#bot-link').href=tg.bot_username?`https://t.me/${encodeURIComponent(tg.bot_username)}?start=gitwatch`:'#';$('#tg-test').hidden=!tg.connected;
-  $('#events-list').innerHTML=state.events.length?state.events.map(eventRow).join(''):translatedEmpty(emptyEvents);
-  $('#activity-note').textContent=state.events.length?t('historyLimit'):t('historyLocal');
+  $('#bot-link').hidden=!tg.bot_username;
+  $('#bot-link').href=tg.bot_username?'https://t.me/'+encodeURIComponent(tg.bot_username)+'?start=gitwatch':'#';
+  $('#tg-test').hidden=!tg.connected;
+  $('#tg-buttons').hidden=!tg.bot_username&&!tg.connected;
   $('#updated').textContent=t('updated',{time:new Date(state.now*1000).toLocaleTimeString(i18n.locale)});
-  const rate=state.github;$('#rate-info').textContent=rate.remaining>=0?t('rate',{remaining:rate.remaining,limit:rate.limit,time:shortTime(rate.reset)}):'';
-  if(rate.retry_at>state.now){$('#global-error').textContent=t('ratePause',{time:shortTime(rate.retry_at)});$('#global-error').hidden=false;}else{$('#global-error').hidden=true;}
+  const rate=state.github;
+  const info=rate.remaining>=0?t('rate',{remaining:rate.remaining,limit:rate.limit,time:shortTime(rate.reset)}):'';
+  $('#rate-info').textContent=info;
+  $('#rate-panel').hidden=!info;
+  $('#api-usage span').textContent='GitHub API'+(info?' · '+rate.remaining+' / '+rate.limit:'');
+  $('#api-usage').title=info||t('githubAccess');
+  const limited=rate.retry_at>state.now;
+  $('#global-error').hidden=!limited;
+  if(limited)$('#global-error').textContent=t('ratePause',{time:shortTime(rate.retry_at)});
 }
 async function refresh(){
   if(refreshBusy){refreshQueued=true;return;}
@@ -91,20 +320,31 @@ async function refresh(){
   }catch(error){
     if(requestedLanguage===i18n.language){
       $('#global-error').textContent=t('refreshError',{message:error.message});$('#global-error').hidden=false;
-      $('#service-status').textContent=t('offline');$('#service-status').className='service-pill';
+      $('#service-status').textContent=t('offline');$('#service-light').className='dot bad';
     }else{refreshQueued=true;}
   }finally{
     refreshBusy=false;if(refreshQueued){refreshQueued=false;refresh();}
   }
 }
 function repoUrl(){return $('#repo-form').elements.url.value.trim().replace(/\/+$/,'');}
+function namePlaceholder(){
+  const project=repoUrl().match(/^(?:https:\/\/github\.com\/|github\.com\/)?[\w-]+\/([\w.-]+)$/i)?.[1];
+  $('#repo-form').elements.display_name.placeholder=project?.replace(/\.git$/,'')||t('namePlaceholder');
+}
+function savedBranch(){
+  return editingRepo?.mode==='branch'&&editingRepo.url===repoUrl()?editingRepo.branch:'';
+}
+function branchSelected(data){
+  const selected=$('#repo-form').elements.branch.value;
+  return !!selected&&(data.loaded||selected===savedBranch());
+}
 function branchAvailability(data){
   const form=$('#repo-form'),tracking=form.elements.tracking.value;
   const specific=tracking!=='releases'&&form.elements.mode.value==='branch';
   $('#mode-field').hidden=tracking==='releases';
   $('#prerelease-field').hidden=tracking==='commits';
   $('#branch-field').hidden=!specific;form.elements.branch.required=specific;
-  $('#save-repo').disabled=repoSaving||(specific&&(data.loading||!data.loaded||!form.elements.branch.value));
+  $('#save-repo').disabled=repoSaving||(specific&&!branchSelected(data));
   $('#refresh-branches').disabled=repoSaving||data.loading||!repoUrl();
 }
 function renderBranchChoices(data){
@@ -113,6 +353,9 @@ function renderBranchChoices(data){
   let placeholder=data.loading?t('branchesLoading'):data.error?t('branchLoadError'):data.loaded?t(data.branches.length?'chooseBranch':'branchesEmpty'):t('enterRepoFirst');
   select.innerHTML=`<option value="">${placeholder}</option>`+data.branches.map(branch=>`<option value="${esc(branch)}">${esc(branch)}${branch===data.defaultBranch?t('branchDefaultSuffix'):''}</option>`).join('');
   if(savedMissing)select.innerHTML+=`<option value="${esc(branchWanted)}">${esc(branchWanted)}${t('branchMissingSuffix')}</option>`;
+  if(!data.loaded&&savedBranch()){
+    select.add(new Option(savedBranch(), savedBranch(), false, true));
+  }
   if(data.loaded){
     select.value=data.branches.includes(branchWanted)||savedMissing?branchWanted:data.branches.includes(data.defaultBranch)?data.defaultBranch:data.branches[0]||'';
     branchWanted=select.value;
@@ -137,10 +380,23 @@ function openRepo(repo=null){
   $('#repo-dialog-title').textContent=repo?t('repoEdit'):t('repoAdd');
   form.elements.url.disabled=!!repo;form.elements.url.value=repo?.url||'';form.elements.mode.value=repo?.mode||'all';branchWanted=repo?.branch||'';form.elements.interval_minutes.value=repo?.interval_minutes||5;
   form.elements.tracking.value=repo?.tracking||'commits';
+  form.elements.display_name.value=repo?.display_name||'';
+  $('#private-hint').hidden=!!repo;
   form.elements.include_prereleases.checked=!!repo?.include_prereleases;
-  branchLoader.reset(repoUrl());$('#repo-dialog').showModal();requestBranches();
+  namePlaceholder();branchLoader.reset(repoUrl());$('#repo-dialog').showModal();
+  (repo?form.elements.display_name:form.elements.url).focus({preventScroll:true});
+  requestBranches();
 }
-function openSettings(){
+function section(tab){
+  for(const button of document.querySelectorAll('[data-section]')){
+    const current=button.dataset.section===tab;
+    button.setAttribute('aria-pressed',String(current));
+    document.getElementById(button.getAttribute('aria-controls')).hidden=!current;
+  }
+}
+for(const button of document.querySelectorAll('[data-section]'))button.addEventListener('click',()=>section(button.dataset.section));
+function openSettings(tab='telegram'){
+  section(tab);
   if(!state){toast(t('waitConnection'),true);return;}
   settingsRevision=state.settings.revision;const tg=state.settings.telegram;$('#telegram-form').reset();$('#github-form').reset();errorIn($('#telegram-form'),null);errorIn($('#github-form'),null);
   $('#telegram-form').elements.username.value=tg.username?'@'+tg.username:'';
@@ -152,9 +408,19 @@ document.addEventListener('click',async event=>{
   const close=event.target.closest('[data-close]');if(close){document.getElementById(close.dataset.close).close();return;}
   const button=event.target.closest('[data-action]');if(!button||button.disabled)return;
   const action=button.dataset.action;const repo=state?.repos.find(r=>r.id===Number(button.dataset.id));
+  if(action==='more'){toggleMenu(button);return;}
+  if(action==='expand'){expandEvent(button);return;}
+  if(action==='reset'){
+    const toolbar=$('.toolbar',$(currentPage()==='activity'?'#activity-page':'#overview-page'));
+    $('input',toolbar).value='';$('select',toolbar).value='all';filterPage();$('input',toolbar).focus();return;
+  }
+  if(action==='telegram'||action==='github'){openSettings(action);return;}
+  if(activeMenu)closeMenu(true);
   if(action==='add'){openRepo();return;}if(action==='settings'){openSettings();return;}if(action==='edit'&&repo){openRepo(repo);return;}
-  if(action==='delete'&&repo){deleteId=repo.id;$('#confirm-text').textContent=t('confirmRemoveBody',{name:repo.full_name});errorIn($('#confirm-form'),null);$('#confirm-dialog').showModal();return;}
+  if(action==='delete'&&repo){deleteId=repo.id;$('#confirm-text').textContent=t('confirmRemoveBody',{name:canonical(repo)});errorIn($('#confirm-form'),null);$('#confirm-dialog').showModal();return;}
+  const started=performance.now();
   button.disabled=true;
+  button.classList.add('busy');
   try{
     if(action==='check-all'||action==='check'){await api(action==='check'?`/api/repos/${repo.id}/check`:'/api/check','POST');toast(t('checkRequested'));}
     if(action==='toggle'){await api(`/api/repos/${repo.id}`,'PATCH',{enabled:!repo.enabled,revision:repo.revision});toast(repo.enabled?t('monitoringPaused'):t('monitoringResumed'));}
@@ -162,11 +428,14 @@ document.addEventListener('click',async event=>{
     if(action==='disconnect'){await api('/api/telegram/disconnect','POST');$('#settings-dialog').close();toast(t('telegramDisconnected'));}
     if(action==='remove-github'){await api('/api/github','PUT',{token:'',revision:settingsRevision});$('#settings-dialog').close();toast(t('githubTokenRemoved'));}
     await refresh();
-  }catch(error){toast(error.message,true);}finally{button.disabled=false;}
+  }catch(error){toast(error.message,true);}finally{
+    if(action==='check-all'||action==='check')await new Promise(done=>setTimeout(done,Math.max(0,600-performance.now()+started)));
+    button.disabled=action==='check-all'&&!state?.stats.active;button.classList.remove('busy');
+  }
 });
 $('#repo-form [name=mode]').addEventListener('change',()=>{branchAvailability(branchLoader.state);requestBranches();});
 $('#repo-form [name=tracking]').addEventListener('change',()=>{branchAvailability(branchLoader.state);requestBranches();});
-$('#repo-form [name=url]').addEventListener('input',()=>{clearTimeout(branchTimer);branchWanted='';branchLoader.reset(repoUrl());branchTimer=setTimeout(requestBranches,650);});
+$('#repo-form [name=url]').addEventListener('input',()=>{namePlaceholder();clearTimeout(branchTimer);branchWanted='';branchLoader.reset(repoUrl());branchTimer=setTimeout(requestBranches,650);});
 $('#repo-form [name=url]').addEventListener('change',()=>requestBranches());
 $('#repo-form [name=branch]').addEventListener('change',event=>{branchWanted=event.target.value;branchAvailability(branchLoader.state);});
 $('#refresh-branches').addEventListener('click',()=>requestBranches(true));
@@ -177,12 +446,12 @@ $('#repo-form').addEventListener('submit',async event=>{
   repoSaving=true;
   await submit(form,async()=>{
     const tracking=fields.tracking.value;
-    const data={tracking,include_prereleases:tracking!=='commits'&&fields.include_prereleases.checked,
+    const data={tracking,display_name:fields.display_name.value.trim(),include_prereleases:tracking!=='commits'&&fields.include_prereleases.checked,
       interval_minutes:Number(fields.interval_minutes.value)};
     if(tracking!=='releases'){
       data.mode=fields.mode.value;
       data.branch=fields.branch.value;
-      if(data.mode==='branch'&&(!branchLoader.state.loaded||branchLoader.state.loading||!data.branch)){
+      if(data.mode==='branch'&&!branchSelected(branchLoader.state)){
         throw new Error(t('waitBranches'));
       }
     }
@@ -202,7 +471,7 @@ $('#repo-form').addEventListener('submit',async event=>{
 $('#telegram-form').addEventListener('submit',event=>{event.preventDefault();const form=event.currentTarget;submit(form,async()=>{await api('/api/telegram','PUT',{token:form.elements.token.value.trim(),username:form.elements.username.value.trim(),revision:settingsRevision});form.elements.token.value='';$('#settings-dialog').close();toast(t('telegramSaved'));});});
 $('#github-form').addEventListener('submit',event=>{event.preventDefault();const form=event.currentTarget;submit(form,async()=>{if(!form.elements.token.value.trim())throw new Error(t('enterGithubToken'));await api('/api/github','PUT',{token:form.elements.token.value.trim(),revision:settingsRevision});form.elements.token.value='';$('#settings-dialog').close();toast(t('githubTokenSaved'));});});
 $('#confirm-form').addEventListener('submit',event=>{event.preventDefault();submit(event.currentTarget,async()=>{await api(`/api/repos/${deleteId}`,'DELETE');$('#confirm-dialog').close();toast(t('repoRemoved'));});});
-for(const dialog of document.querySelectorAll('dialog'))dialog.addEventListener('close',()=>{for(const input of dialog.querySelectorAll('input[type=password]'))input.value='';});
+for(const dialog of document.querySelectorAll('dialog'))dialog.addEventListener('close',()=>{if(dialog.contains($('#toast'))){$('#toast').hidden=true;document.body.append($('#toast'));}for(const input of dialog.querySelectorAll('input[type=password]'))input.value='';});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh();});
 function settingsNotes(){
   if(!state)return;
@@ -212,11 +481,12 @@ function settingsNotes(){
 function translatePage(){
   document.documentElement.lang=i18n.language;document.title=t('title');i18n.apply(document);
   $('#language-select').value=i18n.language;
+  switchPage();document.dispatchEvent(new Event('languagechange'));
   $('#repo-dialog-title').textContent=t(editingRepo?'repoEdit':'repoAdd');
   const deleting=state?.repos.find(repo=>repo.id===deleteId);
-  if(deleting)$('#confirm-text').textContent=t('confirmRemoveBody',{name:deleting.full_name});
+  if(deleting)$('#confirm-text').textContent=t('confirmRemoveBody',{name:canonical(deleting)});
   for(const input of document.querySelectorAll('input,select'))input.setCustomValidity('');
-  $('#toast').hidden=true;settingsNotes();if(state)render();renderBranchChoices(branchLoader.state);
+  $('#toast').hidden=true;settingsNotes();if(state)render();namePlaceholder();renderBranchChoices(branchLoader.state);
 }
 function changeLanguage(language){
   if(!i18n.setLanguage(language))return;
