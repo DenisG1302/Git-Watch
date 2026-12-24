@@ -2,16 +2,38 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const BranchLoader=require('../gitwatch/static/branch-loader.js');
 
+test('repository name hints and branch lookup accept both hosts and release links',()=>{
+  for(const url of [
+    'owner/project', 'github.com/owner/project.git', 'https://github.com/owner/project/releases',
+    'https://git.gtahub.st/owner/project', 'git.gtahub.st/team_name/project.git',
+    ' https://git.gtahub.st/team.name/project/releases/ ',
+  ])assert.equal(BranchLoader.projectName(url),'project',url);
+  assert.equal(BranchLoader.projectName('owner/releases'),'releases');
+  const project='a'.repeat(100);
+  assert.equal(BranchLoader.projectName('git.gtahub.st/'+'a'.repeat(40)+'/'+project+'.git'),project);
+});
+
+test('incomplete and unsupported URLs do not trigger automatic branch lookup',()=>{
+  for(const url of [
+    'git.gtahub.st/owner', 'owner_name/project', 'github.com/team.name/project',
+    'https://git.gtahub.st.evil.test/owner/project', 'http://git.gtahub.st/owner/project',
+    'git.gtahub.st/owner/project?x=1', 'git.gtahub.st/owner/project#readme',
+    'git.gtahub.st/owner/project/releases/tag/v1', 'git.gtahub.st/owner/project/tree/main',
+    'git.gtahub.st/../project', 'owner/..', 'owner/.git', 'owner/project//', 'owner/'+'a'.repeat(101),
+    'a'.repeat(40)+'/project', 'git.gtahub.st/'+'a'.repeat(41)+'/project',
+  ])assert.equal(BranchLoader.projectName(url),'',url);
+});
+
 test('late responses cannot replace choices for a new repository',async()=>{
   const pending=new Map();
   const loader=new BranchLoader(url=>new Promise(resolve=>pending.set(url,resolve)),()=>{});
   const first=loader.load('owner/first');
-  const second=loader.load('owner/second');
-  pending.get('owner/second')({branches:['release'],default_branch:'release'});
+  const second=loader.load('git.gtahub.st/owner/first');
+  pending.get('git.gtahub.st/owner/first')({branches:['release'],default_branch:'release'});
   await second;
   pending.get('owner/first')({branches:['main'],default_branch:'main'});
   await first;
-  assert.equal(loader.state.url,'owner/second');
+  assert.equal(loader.state.url,'git.gtahub.st/owner/first');
   assert.deepEqual(loader.state.branches,['release']);
 });
 

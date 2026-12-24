@@ -1,14 +1,14 @@
 <div align="center">
   <img src="gitwatch/static/favicon.svg" width="72" height="72" alt="Git Watch">
   <h1>Git Watch</h1>
-  <p>GitHub updates. Delivered to Telegram.</p>
+  <p>GitHub and GTA HUB updates in Telegram.</p>
   <p><strong>Python 3.11+ · local web dashboard · Raspberry Pi, Linux and Windows</strong></p>
   <p><a href="#quick-start">Quick start</a> · <a href="#screenshots">Screenshots</a> · <a href="README.ru.md">Русский</a></p>
 </div>
 
 ---
 
-Get Telegram notifications for commits, GitHub releases or both. Git Watch checks each repository on its own schedule, even when your browser is closed.
+Get Telegram notifications for commits, releases or both on GitHub and [GTA HUB](https://git.gtahub.st/). Git Watch checks each repository on its own schedule, even when your browser is closed.
 
 ![Git Watch dashboard with named monitors, Telegram status and check intervals](assets/screenshots/en/dashboard.png)
 
@@ -22,7 +22,7 @@ Get Telegram notifications for commits, GitHub releases or both. Git Watch check
 | Releases | Stable versions by default, optional pre-releases, release notes and download links |
 | Installed version | Mark or unmark a release on the dashboard, in a Telegram notification or with `/versions`. A new release shows the version you last marked. |
 | Persistent history | SQLite storage, a 90-day event history and a queue that survives restarts |
-| Tracking names | Use the GitHub project name or a custom name on the dashboard and in Telegram |
+| Tracking names | Use the project name or a custom name on the dashboard and in Telegram |
 | Desktop and phone | Responsive dashboard, manual checks, pause controls and optional Telegram proxy |
 
 ## Quick start
@@ -53,8 +53,10 @@ Open **http://127.0.0.1:8788**. Keep the process running; press `Ctrl+C` to stop
 The dashboard starts in your browser's language (English or Russian). Your selection in **EN / RU** is saved in the browser.
 
 1. In **Settings**, enter a dedicated [BotFather](https://t.me/BotFather) bot token and your Telegram username. Save, then send `/start` to your bot.
-2. Add a GitHub token if you need private repositories or a higher request limit. A fine-grained token needs **Contents: Read-only** for the selected repositories.
-3. Click **Add repository** or send `/add` to the bot. Enter the repository URL, choose what to watch and set the interval. Use **Releases only** to skip pushes. The first check saves existing versions silently.
+2. For private GitHub repositories or a higher GitHub request limit, add a GitHub token. A fine-grained token needs **Contents: Read-only** for the selected repositories.
+3. Click **Add repository** or send `/add` to the bot. Paste a repository URL and choose what to watch and how often. Use **Releases only** to skip pushes. The first check saves existing versions silently.
+
+For public GTA HUB repositories, use `https://git.gtahub.st/owner/repo`. Git Watch only sends your GitHub token to GitHub. The short form `owner/repo` selects GitHub.
 
 ## Screenshots
 

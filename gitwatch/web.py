@@ -83,7 +83,7 @@ def create_app(directory=None, watcher=None):
     def state():
         return jsonify(translate_snapshot(watcher.snapshot(), language()))
 
-    @app.get('/api/avatars/<owner>')
+    @app.get('/api/avatars/<path:owner>')
     def avatar(owner):
         if not visible_owner(watcher.store, owner):
             return '', 404

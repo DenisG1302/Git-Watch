@@ -25,12 +25,15 @@ async function submit(form,action){
   const buttons=[...form.querySelectorAll('button')];buttons.forEach(b=>b.disabled=true);errorIn(form,null);
   try{await action();await refresh();}catch(error){errorIn(form,error);}finally{buttons.forEach(b=>b.disabled=false);}
 }
+const isGtaHub=repo=>repo.full_name.startsWith('git.gtahub.st/');
+const sourceOf=repo=>isGtaHub(repo)?'GTA HUB':'GitHub';
 function nextCheck(repo){
   if(!repo.enabled)return t('paused');
-  if(repo.checking)return t('checkingGithub');
+  if(repo.checking)return t('checkingHost',{host:sourceOf(repo)});
   if(repo.last_error)return t('needsAttention');
   if(!repo.initialized)return t('firstCheck');
-  const retry=Math.max(repo.next_check,state.github.retry_at||0);
+  const rate=isGtaHub(repo)?state.gtahub:state.github;
+  const retry=Math.max(repo.next_check,rate?.retry_at||0);
   const seconds=Math.ceil(retry-state.now);
   if(seconds<=0)return t('checkQueued');
   return t('next')+' '+(seconds<60?t('nextSec',{count:seconds}):t('nextMin',{count:Math.ceil(seconds/60)}));
@@ -38,9 +41,10 @@ function nextCheck(repo){
 
 const icon=name=>'<i aria-hidden="true" class="icon '+name+'"></i>';
 function avatar(repo){
-  const owner=repo.full_name.split('/')[0];
+  const path=repo.full_name.split('/').slice(0,-1);
+  const owner=path.at(-1);
   const initials=owner.slice(0,2).toUpperCase();
-  const src='/api/avatars/'+encodeURIComponent(owner.toLowerCase());
+  const src='/api/avatars/'+path.map(part=>encodeURIComponent(part.toLowerCase())).join('/');
   return '<span class="avatar" aria-hidden="true"><span>'+esc(initials)+'</span>'
     +'<img src="'+esc(src)+'" decoding="async" loading="lazy" alt="" width="160" height="160"></span>';
 }
@@ -55,8 +59,15 @@ document.addEventListener('error',event=>{
   setTimeout(()=>{if(image.isConnected)image.src=image.src;},2500);
 },true);
 const isRelease=e=>e.kind==='release'||e.kind==='prerelease';
-const titleOf=repo=>repo.display_name||repo.full_name.split('/')[1]||repo.full_name;
+const titleOf=repo=>repo.display_name||repo.full_name.split('/').at(-1);
 const canonical=repo=>repo.display_name&&repo.display_name!==repo.full_name?repo.display_name+' ('+repo.full_name+')':repo.full_name;
+function repoHeading(repo){
+  const path=repo.full_name.split('/').slice(-2).join('/');
+  const label=titleOf(repo)+' · '+sourceOf(repo);
+  return '<a class="repo-title" href="'+esc(repo.url)+'" title="'+esc(canonical(repo))+'" aria-label="'+esc(label)+'" target="_blank" rel="noopener noreferrer">'
+    +'<span>'+esc(titleOf(repo))+'</span>'+icon('arrow-up-right')+'</a>'
+    +'<div class="repo-path" title="'+esc(repo.full_name)+'">'+sourceOf(repo)+' · '+esc(path)+'</div>';
+}
 const controls=document.querySelectorAll('[data-view]');
 const currentPage=()=>location.hash==='#activity'?'activity':'overview';
 let view='cards',lastEvents='',lastLanguage='',activeMenu=null;
@@ -101,16 +112,14 @@ function repoAction(action,id,symbol,label,title,disabled=false){
 }
 
 function repoMarkup(repo){
-  const id=repo.id, name=titleOf(repo), label={name:canonical(repo)};
+  const id=repo.id, label={name:canonical(repo)};
   const toggle=repo.enabled?'pause':'resume';
   return '<div class="repo-top">'+avatar(repo)
-    +'<div class="repo-identity"><a class="repo-title" href="'+esc(repo.url)+'" title="'+esc(canonical(repo))+'" target="_blank" rel="noopener noreferrer">'
-    +'<span>'+esc(name)+'</span>'+icon('arrow-up-right')+'</a>'
-    +'<div class="repo-path" title="'+esc(repo.full_name)+'">'+esc(repo.full_name)+'</div></div></div>'
+    +'<div class="repo-identity">'+repoHeading(repo)+'</div></div>'
     +'<div class="more"><button class="icon-button" data-action="more" data-id="'+id+'" aria-expanded="false" aria-controls="options-'+id+'" aria-label="'+esc(t('actions',label))+'">'+icon('ellipsis')+'</button>'
     +'<div class="options" id="options-'+id+'" hidden>'
     +'<button data-action="edit" data-id="'+id+'">'+icon('pencil')+t('edit')+'</button>'
-    +'<a href="'+esc(repo.url)+'" target="_blank" rel="noopener noreferrer">'+icon('github')+t('onGithub')+'</a>'
+    +'<a href="'+esc(repo.url)+'" target="_blank" rel="noopener noreferrer">'+icon(isGtaHub(repo)?'globe':'github')+t('onHost',{host:sourceOf(repo)})+'</a>'
     +'<button class="danger" data-action="delete" data-id="'+id+'">'+icon('trash-2')+t('remove')+'</button></div></div>'
     +'<div class="repo-meta">'+repoInfo(repo)+'</div>'
     +(repo.last_error?'<div class="repo-message">'+esc(repo.last_error)+'</div>':'')
@@ -124,7 +133,6 @@ function repoMarkup(repo){
 function eventRow(event){
   const delivery=deliveries[event.delivery]||['',''];
   const release=isRelease(event);
-  const url=esc(event.url);
   const info=release?'<code>'+esc(event.tag)+'</code>':icon('git-branch')+esc(event.branch)
     +(event.sha?' · <code>'+esc(event.sha.slice(0,8))+'</code>':'')
     +(event.commit_count!==null?' · '+esc(t('commits',{count:event.commit_count})):'' );
@@ -142,8 +150,7 @@ function eventRow(event){
   }
   if(event.error)details+='<div class="repo-message">'+esc(event.error)+'</div>';
   return '<article class="event-row" data-event="'+event.id+'">'+avatar(event)
-    +'<div class="event-content"><a class="repo-title" href="'+url+'" title="'+esc(event.full_name)+'" target="_blank" rel="noopener noreferrer">'+esc(titleOf(event))+icon('arrow-up-right')+'</a>'
-    +'<div class="repo-path">'+esc(event.full_name)+'</div>'
+    +'<div class="event-content">'+repoHeading(event)
     +details+'</div><div class="event-time"><time>'+shortTime(event.created)+'</time><span class="delivery '+delivery[1]+'">'
     +(event.delivery==='sent'?icon('check-check'):'')+(delivery[0]?esc(t(delivery[0])):'—')+'</span></div></article>';
 }
@@ -276,7 +283,7 @@ function filterPage(){
   const children=$(activity?'#events-list':'#repo-list').children;
   let count=0;
   items.forEach((item,index)=>{
-    const matchesText=!query||[item.full_name,item.display_name,item.latest_tag,item.installed_tag,item.tag,item.branch,item.summary].some(v=>v?.toLowerCase().includes(query));
+    const matchesText=!query||[sourceOf(item),item.full_name,item.display_name,item.latest_tag,item.installed_tag,item.tag,item.branch,item.summary].some(v=>v?.toLowerCase().includes(query));
     const matchesFilter=filter==='all'||(activity?
       (filter==='pending'?item.delivery==='pending':isRelease(item)===(filter==='releases')):
       matchesRepo(item,filter));
@@ -381,10 +388,9 @@ async function refresh(){
     refreshBusy=false;if(refreshQueued){refreshQueued=false;refresh();}
   }
 }
-function repoUrl(){return $('#repo-form').elements.url.value.trim().replace(/\/+$/,'');}
+function repoUrl(){return $('#repo-form').elements.url.value.trim();}
 function namePlaceholder(){
-  const project=repoUrl().match(/^(?:https:\/\/github\.com\/|github\.com\/)?[\w-]+\/([\w.-]+)$/i)?.[1];
-  $('#repo-form').elements.display_name.placeholder=project?.replace(/\.git$/,'')||t('namePlaceholder');
+  $('#repo-form').elements.display_name.placeholder=GitWatchBranchLoader.projectName(repoUrl())||t('namePlaceholder');
 }
 function savedBranch(){
   return editingRepo?.mode==='branch'&&editingRepo.url===repoUrl()?editingRepo.branch:'';
@@ -400,7 +406,7 @@ function branchAvailability(data){
   $('#prerelease-field').hidden=tracking==='commits';
   $('#branch-field').hidden=!specific;form.elements.branch.required=specific;
   $('#save-repo').disabled=repoSaving||(specific&&!branchSelected(data));
-  $('#refresh-branches').disabled=repoSaving||data.loading||!repoUrl();
+  $('#refresh-branches').disabled=repoSaving||data.loading||!GitWatchBranchLoader.projectName(repoUrl());
 }
 function renderBranchChoices(data){
   const form=$('#repo-form'),select=form.elements.branch,status=$('#branch-status');
@@ -426,7 +432,7 @@ function requestBranches(force=false){
   clearTimeout(branchTimer);const url=repoUrl();
   const fields=$('#repo-form').elements;
   if(fields.tracking.value==='releases'||fields.mode.value!=='branch')return;
-  if(!/^(?:https:\/\/github\.com\/|github\.com\/)?[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/.test(url))return;
+  if(!GitWatchBranchLoader.projectName(url))return;
   if(!force&&branchLoader.state.url===url&&(branchLoader.state.loading||branchLoader.state.loaded))return;
   branchLoader.load(url);
 }
@@ -572,7 +578,7 @@ const modelContext=document.modelContext;
 if(modelContext?.registerTool){
   const lifetime=new AbortController();window.addEventListener('pagehide',()=>lifetime.abort(),{once:true});
   const tools=[
-    {name:'read_repository_monitor',title:'Read repository monitor',description:'Read current repositories, polling state and recent GitHub changes. Never returns tokens.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,untrustedContentHint:true},execute:async()=>{await refresh();if(!state)throw new Error('Monitor unavailable');return {repos:state.repos,stats:state.stats};}},
+    {name:'read_repository_monitor',title:'Read repository monitor',description:'Read current repositories, polling state and recent changes on GitHub and git.gtahub.st. Never returns tokens.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:true,untrustedContentHint:true},execute:async()=>{await refresh();if(!state)throw new Error('Monitor unavailable');return {repos:state.repos,stats:state.stats};}},
     {name:'start_repository_setup',title:'Open repository setup',description:'Open the repository setup form. Does not create a repository monitor until the user saves the form.',inputSchema:{type:'object',properties:{},additionalProperties:false},annotations:{readOnlyHint:false},execute:async input=>{if(!input||typeof input!=='object'||Object.keys(input).length)throw new Error('Expected an empty object');openRepo();return {form:'open'};}}
   ];
   for(const tool of tools){try{Promise.resolve(modelContext.registerTool(tool,{signal:lifetime.signal})).catch(()=>{});}catch{}}

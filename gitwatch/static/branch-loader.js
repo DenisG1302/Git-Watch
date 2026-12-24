@@ -1,7 +1,18 @@
 'use strict';
 
-// Keep a late GitHub response from replacing choices for a different repository.
+// Keep a late response from replacing choices for a different repository.
 class GitWatchBranchLoader {
+  // The form uses the same URL rules for the name hint and automatic branch lookup.
+  static projectName(url) {
+    if (url.length > 300) return '';
+    const match = url.trim().match(/^(?:(?:https:\/\/)?(github\.com|git\.gtahub\.st)\/)?([\w.-]{1,40})\/([\w.-]+)(?:\/releases)?\/?$/i);
+    if (!match) return '';
+    const [, host, owner, project] = match;
+    if (owner === '.' || owner === '..') return '';
+    if (host?.toLowerCase() !== 'git.gtahub.st' && !/^[a-z0-9][a-z0-9-]{0,38}$/i.test(owner)) return '';
+    const name = project.replace(/\.git$/, '');
+    return name === '.' || name === '..' || name.length > 100 ? '' : name;
+  }
   constructor(fetcher, onChange, messages = {}) {
     this.fetcher = fetcher;
     this.onChange = onChange;

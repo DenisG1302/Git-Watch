@@ -1,8 +1,8 @@
-"""Telegram controls for recording which GitHub releases the owner installed."""
+"""Telegram controls for recording which releases the owner installed."""
 import html
 import re
 
-from .clients import InputError, RemoteError
+from .clients import GTAHUB_PREFIX, InputError, RemoteError
 
 
 PAGE_SIZE = 6
@@ -47,6 +47,8 @@ class VersionDialogue:
         start = page * PAGE_SIZE
         for position, repo in enumerate(repos[start:start+PAGE_SIZE], start+1):
             name = f'{position}. ' + html.escape(_short(_name(repo), 48))
+            if repo['full_name'].startswith(GTAHUB_PREFIX):
+                name += ' · GTA HUB'
             if not repo['enabled']:
                 name += ' · пауза'
             if not repo['latest_tag'] or not repo['release_key']:

@@ -2,7 +2,7 @@ import html
 import json
 import re
 import time
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote
 import requests
 
 
@@ -17,22 +17,37 @@ class RemoteError(Exception):
         self.status = status
 
 
+GTAHUB_PREFIX = 'git.gtahub.st/'
+REPO_INPUT = re.compile(
+    r'(?:(?:https://)?(github\.com|git\.gtahub\.st)/)?'
+    r'([a-z0-9._-]+)/([a-z0-9._-]+)(?:/releases)?/?', re.I | re.ASCII
+)
+
+
+def repo_path(name):
+    """GitHub keeps its original owner/repo keys. GTA HUB keys include the host."""
+    return name.removeprefix(GTAHUB_PREFIX)
+
+
+def repo_url(name):
+    return 'https://' + (name if name.startswith(GTAHUB_PREFIX) else 'github.com/' + name)
+
+
+def qualified_name(path, gtahub):
+    owner, _, project = path.partition('/')
+    pattern = r'[A-Za-z0-9_.-]{1,40}' if gtahub else r'[A-Za-z0-9][A-Za-z0-9-]{0,38}'
+    if (owner in ('.', '..') or not re.fullmatch(pattern, owner)
+            or project in ('.', '..') or not re.fullmatch(r'[A-Za-z0-9_.-]{1,100}', project)):
+        raise InputError('Укажи ссылку на репозиторий github.com или git.gtahub.st.')
+    return (GTAHUB_PREFIX if gtahub else '') + path
+
+
 def parse_repo(value):
-    if not isinstance(value, str) or len(value) > 300:
-        raise InputError('Укажи ссылку вида https://github.com/owner/repository.')
-    value = value.strip().rstrip('/')
-    if value.startswith('https://'):
-        parts = urlsplit(value)
-        if parts.netloc.lower() != 'github.com' or parts.query or parts.fragment:
-            raise InputError('Поддерживаются ссылки на репозитории github.com без дополнительных параметров.')
-        value = parts.path.lstrip('/')
-    elif value.startswith('github.com/'):
-        value = value[len('github.com/'):]
-    if value.endswith('.git'):
-        value = value[:-4]
-    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}', value) or value.split('/')[-1] in ('.', '..'):
-        raise InputError('Нужна ссылка на сам репозиторий: https://github.com/owner/repository.')
-    return value
+    match = REPO_INPUT.fullmatch(value.strip()) if isinstance(value, str) and len(value) <= 300 else None
+    if not match:
+        raise InputError('Укажи ссылку на репозиторий github.com или git.gtahub.st.')
+    host, owner, project = match.groups()
+    return qualified_name(owner + '/' + project.removesuffix('.git'), (host or '').lower() == 'git.gtahub.st')
 
 
 def validate_repo(body):
@@ -72,8 +87,8 @@ def tracking_options(body, previous=None):
 
 
 def release_record(name, row):
-    """Keep only published releases and GitHub-hosted links for this repository."""
-    invalid = RemoteError('GitHub вернул некорректный список релизов. Повторим проверку.')
+    """Keep published releases and download links on the original repository host."""
+    invalid = RemoteError('Сервер вернул некорректный список релизов. Повторим проверку.')
     if not isinstance(row, dict) or type(row.get('draft')) is not bool:
         raise invalid
     if row['draft']:
@@ -83,7 +98,7 @@ def release_record(name, row):
             or not isinstance(tag, str) or not tag or not isinstance(row.get('published_at'), str)
             or not row['published_at'] or not isinstance(row.get('assets', []), list)):
         raise invalid
-    base = 'https://github.com/' + name + '/releases/'
+    base = repo_url(name) + '/releases/'
     downloads = []
     for asset in row.get('assets', []):
         if not isinstance(asset, dict) or asset.get('state', 'uploaded') != 'uploaded':
@@ -91,6 +106,7 @@ def release_record(name, row):
         url, label = asset.get('browser_download_url'), asset.get('name')
         if (isinstance(label, str) and label and isinstance(url, str)
                 and url.lower().startswith(base.lower() + 'download/') and len(url) <= 1024
+                and not any(part in ('.', '..') for part in unquote(url).replace('\\','/').split('/'))
                 and not any(c.isspace() or c in '"<>\\' for c in url)):
             downloads.append({'name':label[:80], 'url':url})
         if len(downloads) == 5:
@@ -106,9 +122,89 @@ def release_record(name, row):
             'summary':notes, 'url':base+'tag/'+quote(tag, safe=''), 'downloads':downloads}
 
 
-class GitHub:
+class RepositoryClient:
     def __init__(self, store):
         self.store = store
+
+    def metadata(self, name):
+        data = self.get('/repos/' + repo_path(name))
+        if not isinstance(data, dict) or not isinstance(data.get('full_name'), str):
+            raise RemoteError('Сервер вернул некорректные данные репозитория.')
+        return data
+
+    def _pages(self, path, error):
+        for page in range(1, 102):
+            rows = self.get(f'{path}?{self.page_param}={self.page_size}&page={page}')
+            if not isinstance(rows, list):
+                raise RemoteError(error)
+            yield from rows
+            if len(rows) < self.page_size:
+                return
+        raise RemoteError('Не удалось получить все страницы ответа.')
+
+    def releases(self, name):
+        # A previously drafted release can be published out of ID order.
+        releases = {}
+        path = '/repos/' + repo_path(name) + '/releases'
+        for row in self._pages(path, 'Сервер вернул некорректный список релизов. Повторим проверку.'):
+            release = release_record(name, row)
+            if release:
+                releases[release['release_id']] = release
+        return sorted(releases.values(), key=lambda r: (r['published_at'], r['release_id']))
+
+    def _head(self, row):
+        if (not isinstance(row, dict) or not isinstance(row.get('name'), str) or not row['name']
+                or not isinstance(row.get('commit'), dict)
+                or not isinstance(row['commit'].get(self.hash_field), str)
+                or not re.fullmatch(r'[0-9a-f]{40,64}', row['commit'][self.hash_field])):
+            raise RemoteError('Сервер вернул некорректный список веток.')
+        return row['name'], row['commit'][self.hash_field]
+
+    def heads(self, repo):
+        path = '/repos/' + repo_path(repo['full_name']) + '/branches'
+        if repo['mode'] != 'all':
+            branch = repo['branch'] if repo['mode'] == 'branch' else self.metadata(repo['full_name']).get('default_branch')
+            if not isinstance(branch, str) or not branch or branch in ('.', '..'):
+                raise RemoteError('Сервер вернул некорректный список веток.')
+            try:
+                row = self.get(path + '/' + quote(branch, safe=''))
+            except RemoteError as exc:
+                if exc.status == 404:
+                    # Distinguish a deleted branch from lost repository access.
+                    self.metadata(repo['full_name'])
+                    return {}
+                raise
+            name, sha = self._head(row)
+            return {name:sha}
+        rows = self._pages(path, 'Сервер вернул некорректный список веток.')
+        return dict(self._head(row) for row in rows)
+
+    def details(self, name, old, new):
+        path = '/repos/' + repo_path(name)
+        result = {'summary':'', 'author':'', 'commit_count':None, 'kind':'push'}
+        try:
+            data = self.get(path + self.commit_path + new)
+            result['summary'] = data['commit']['message'].split('\n')[0][:450]
+            result['author'] = (data.get('author') or {}).get('login') or data['commit']['author'].get('name','')
+        except (RemoteError, KeyError, TypeError, AttributeError):
+            return result
+        if old:
+            try:
+                comparison = self.get(path + '/compare/' + old + '...' + new + self.compare_query)
+                result['commit_count'] = comparison.get('total_commits')
+                if comparison.get('status') in ('diverged', 'behind'):
+                    result['kind'] = 'rewrite'
+            except (RemoteError, AttributeError):
+                pass
+        return result
+
+
+class GitHub(RepositoryClient):
+    page_size = 100
+    page_param = 'per_page'
+    hash_field = 'sha'
+    commit_path = '/commits/'
+    compare_query = '?per_page=1'
 
     def get(self, path, token=None):
         rate = self.store.meta('github', {})
@@ -145,65 +241,44 @@ class GitHub:
         except ValueError:
             raise RemoteError('GitHub вернул некорректный ответ. Повторим проверку.') from None
 
-    def metadata(self, name):
-        return self.get('/repos/' + name)
 
-    def releases(self, name):
-        # A previously drafted release can be published out of ID order.
-        releases = {}
-        for page in range(1, 102):
-            rows = self.get(f'/repos/{name}/releases?per_page=100&page={page}')
-            if not isinstance(rows, list):
-                raise RemoteError('GitHub вернул некорректный список релизов. Повторим проверку.')
-            for row in rows:
-                release = release_record(name, row)
-                if release:
-                    releases[release['release_id']] = release
-            if len(rows) < 100:
-                return sorted(releases.values(), key=lambda r: (r['published_at'], r['release_id']))
-        raise RemoteError('Не удалось получить все страницы релизов.')
+class GtaHub(RepositoryClient):
+    """Anonymous access to the Forgejo API, isolated from GitHub and .netrc."""
+    page_size = 50
+    page_param = 'limit'
+    hash_field = 'id'
+    commit_path = '/git/commits/'
+    compare_query = ''
 
-    def heads(self, repo):
-        path = '/repos/' + repo['full_name']
-        if repo['mode'] != 'all':
-            branch = repo['branch'] if repo['mode'] == 'branch' else self.metadata(repo['full_name'])['default_branch']
-            try:
-                row = self.get(path + '/branches/' + quote(branch, safe=''))
-            except RemoteError as exc:
-                if exc.status == 404:
-                    # Distinguish a deleted branch from lost repository access.
-                    self.metadata(repo['full_name'])
-                    return {}
-                raise
-            return {row['name']: row['commit']['sha']}
-        result = {}
-        for page in range(1, 102):
-            rows = self.get(path + '/branches?per_page=100&page=' + str(page))
-            if not isinstance(rows, list):
-                raise RemoteError('GitHub вернул некорректный список веток.')
-            for row in rows:
-                result[row['name']] = row['commit']['sha']
-            if len(rows) < 100:
-                return result
-        raise RemoteError('Слишком много веток. Выбери одну ветку для этого репозитория.')
-
-    def details(self, name, old, new):
-        result = {'summary':'', 'author':'', 'commit_count':None, 'kind':'push'}
+    def get(self, path):
+        retry_at = self.store.meta('gtahub', {}).get('retry_at', 0)
+        if retry_at > time.time():
+            raise RemoteError('GTA HUB ограничил частоту запросов. Проверки продолжатся автоматически.', retry_at, 429)
         try:
-            data = self.get('/repos/' + name + '/commits/' + new)
-            result['summary'] = data['commit']['message'].split('\n')[0][:450]
-            result['author'] = (data.get('author') or {}).get('login') or data['commit']['author'].get('name','')
-        except (RemoteError, KeyError, TypeError):
-            return result
-        if old:
+            with requests.Session() as session:
+                session.trust_env = False
+                r = session.get('https://git.gtahub.st/api/v1' + path,
+                                headers={'Accept':'application/json', 'User-Agent':'Git-Watch/1.0'},
+                                allow_redirects=False, timeout=(8, 25))
+        except requests.RequestException:
+            raise RemoteError('Нет соединения с GTA HUB. Повторим проверку автоматически.') from None
+        if r.status_code == 429:
             try:
-                comparison = self.get('/repos/' + name + '/compare/' + old + '...' + new + '?per_page=1')
-                result['commit_count'] = comparison.get('total_commits')
-                if comparison.get('status') in ('diverged', 'behind'):
-                    result['kind'] = 'rewrite'
-            except RemoteError:
-                pass
-        return result
+                delay = int(r.headers.get('Retry-After', '60'))
+            except ValueError:
+                delay = 60
+            retry_at = time.time() + max(1, min(86400, delay))
+            self.store.put_meta('gtahub', {'retry_at':retry_at})
+            raise RemoteError('GTA HUB ограничил частоту запросов. Проверки продолжатся автоматически.', retry_at, 429)
+        if r.status_code in (401, 403, 404):
+            raise RemoteError('Репозиторий или ветка GTA HUB не найдены или закрыты для публичного доступа.',
+                              status=r.status_code)
+        if r.status_code != 200:
+            raise RemoteError('GTA HUB временно не вернул данные. Повторим проверку.', status=r.status_code)
+        try:
+            return r.json()
+        except ValueError:
+            raise RemoteError('GTA HUB вернул некорректный ответ. Повторим проверку.') from None
 
 
 class Telegram:
@@ -234,6 +309,7 @@ def repo_title(repo):
 
 def event_text(event):
     esc = lambda s: html.escape(str(s), quote=True)
+    host = 'GTA HUB' if event['full_name'].startswith(GTAHUB_PREFIX) else 'GitHub'
     if event['kind'] in ('release', 'prerelease'):
         title = 'Новый релиз' if event['kind'] == 'release' else 'Предварительный релиз'
         lines = [f'<b>{title}</b> · <code>{esc(event["tag"])}</code>', esc(repo_title(event))]
@@ -244,7 +320,7 @@ def event_text(event):
             lines.append('\n<b>Скачать</b>')
             for asset in downloads:
                 lines.append(f'<a href="{esc(asset["url"])}">{esc(asset["name"])}</a>')
-        lines.append(f'\n<a href="{esc(event["url"])}">Релиз и все файлы на GitHub →</a>')
+        lines.append(f'\n<a href="{esc(event["url"])}">Релиз и все файлы на {host} →</a>')
         return '\n'.join(lines)
     titles = {'push':'Новый пуш', 'rewrite':'История ветки изменена', 'branch_created':'Новая ветка', 'branch_deleted':'Ветка удалена'}
     lines = ['<b>'+titles.get(event['kind'],'Изменения в репозитории')+'</b>', esc(repo_title(event)), 'Ветка: <code>'+esc(event['branch'])+'</code>']
@@ -256,5 +332,5 @@ def event_text(event):
         lines.append('Автор: '+esc(event['author'][:160]))
     if event.get('sha'):
         lines.append('Коммит: <code>'+esc(event['sha'][:8])+'</code>')
-    lines.append('\n<a href="'+esc(event['url'])+'">Открыть изменения на GitHub →</a>')
+    lines.append(f'\n<a href="{esc(event["url"])}">Открыть изменения на {host} →</a>')
     return '\n'.join(lines)

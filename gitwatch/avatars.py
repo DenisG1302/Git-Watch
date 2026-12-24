@@ -1,10 +1,12 @@
-"""Serve public GitHub avatars for owners visible on this dashboard."""
+"""Serve public avatars for owners visible on this dashboard."""
 from collections import OrderedDict
 import re
 import threading
 from time import monotonic
 
 import requests
+
+from .clients import GTAHUB_PREFIX
 
 
 MAX_BYTES = 256 * 1024
@@ -18,30 +20,45 @@ SIGNATURES = {
 }
 AVATAR_URL = re.compile(r'https://avatars\.githubusercontent\.com/u/[0-9]{1,20}'
                         r'(?:\?[sv]=[0-9]{1,10}(?:&[sv]=[0-9]{1,10})?)?')
+GTAHUB_AVATAR_URL = re.compile(r'(?:https://git\.gtahub\.st)?(/avatars/[0-9a-f]{32})')
 
 
 def visible_owner(store, owner):
-    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]{0,38}', owner):
+    if owner.startswith(GTAHUB_PREFIX):
+        login = owner.removeprefix(GTAHUB_PREFIX)
+        if login in ('.', '..') or not re.fullmatch(r'[A-Za-z0-9._-]{1,40}', login):
+            return False
+    elif not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]{0,38}', owner):
         return False
     # Match the same recent history as Store.events(), even after a repository is removed.
-    prefix = owner + '/%'
+    # Keep the host in the prefix and match underscores literally.
+    prefix = owner.lower() + '/'
     with store.transaction() as db:
-        return db.execute('''SELECT 1 FROM repos WHERE full_name LIKE ?
+        return db.execute('''SELECT 1 FROM repos WHERE instr(lower(full_name), ?) = 1
             UNION ALL
             SELECT 1 FROM (SELECT full_name FROM events ORDER BY id DESC LIMIT 60)
-            WHERE full_name LIKE ? LIMIT 1''', (prefix, prefix)).fetchone() is not None
+            WHERE instr(lower(full_name), ?) = 1 LIMIT 1''', (prefix, prefix)).fetchone() is not None
 
 
 def download(owner):
     # Isolate avatar requests from GitHub API credentials, .netrc and Telegram proxies.
+    gtahub = owner.startswith(GTAHUB_PREFIX)
+    url = f'https://{owner}.png' if gtahub else f'https://github.com/{owner}.png?size=160'
     deadline = monotonic() + 5
     with requests.Session() as session:
         session.trust_env = False
         session.headers.update({'Accept-Encoding':'identity', 'Accept':', '.join(SIGNATURES)})
         options = {'allow_redirects':False, 'stream':True, 'timeout':(1.5, 2)}
-        with session.get(f'https://github.com/{owner}.png?size=160', **options) as redirect:
+        with session.get(url, **options) as redirect:
             target = redirect.headers.get('Location', '')
-            if redirect.status_code not in (301, 302, 303, 307, 308) or not AVATAR_URL.fullmatch(target):
+            if redirect.status_code not in (301, 302, 303, 307, 308):
+                return None
+            if gtahub:
+                match = GTAHUB_AVATAR_URL.fullmatch(target)
+                if not match:
+                    return None
+                target = 'https://git.gtahub.st' + match[1]
+            elif not AVATAR_URL.fullmatch(target):
                 return None
         with session.get(target, **options) as response:
             mime = response.headers.get('Content-Type', '').partition(';')[0].strip().lower()

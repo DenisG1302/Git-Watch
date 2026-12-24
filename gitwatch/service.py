@@ -7,7 +7,8 @@ import sqlite3
 import threading
 import time
 from urllib.parse import quote
-from .clients import (GitHub, InputError, RemoteError, Telegram, event_text, parse_repo, repo_title,
+from .clients import (GTAHUB_PREFIX, GitHub, GtaHub, InputError, RemoteError, Telegram,
+                      event_text, parse_repo, qualified_name, repo_path, repo_title, repo_url,
                       tracking_options, validate_display_name, validate_repo)
 from .store import Store
 from .telegram_repos import MAIN_KEYBOARD, RepositoryDialogue
@@ -29,6 +30,7 @@ class Watcher:
         if not isinstance(proxies, dict) or any(k not in ('http','https') or not isinstance(v,str) for k,v in proxies.items()):
             raise ValueError('Invalid telegram-proxy.json; expected an http/https proxy mapping')
         self.github = GitHub(self.store)
+        self.gtahub = GtaHub(self.store)
         self.telegram = Telegram(proxies)
         self.repo_dialogue = RepositoryDialogue(self)
         self.versions = VersionDialogue(self)
@@ -45,7 +47,7 @@ class Watcher:
     def start(self):
         if self.threads:
             return
-        for name, method in [('github',self.poll_once), ('telegram',self.telegram_once), ('delivery',self.deliver_once)]:
+        for name, method in [('repositories',self.poll_once), ('telegram',self.telegram_once), ('delivery',self.deliver_once)]:
             thread = threading.Thread(target=self._loop, args=(name,method), name='gitwatch-'+name, daemon=True)
             self.threads.append(thread)
             thread.start()
@@ -62,7 +64,7 @@ class Watcher:
                 # Requests exceptions may contain secret-bearing URLs; never log their text.
                 log.error('%s worker failed: %s', name, type(exc).__name__)
                 self.store.put_meta('worker_'+name, {'error':'Временная ошибка. Повторяем автоматически.', 'at':time.time()})
-            if name == 'github':
+            if name == 'repositories':
                 self.wake.wait(1)
                 self.wake.clear()
             else:
@@ -101,16 +103,27 @@ class Watcher:
                 'bot_username':settings['bot_username'], 'connected':bool(settings['chat_id']),
                 'proxy_enabled':bool(self.telegram.proxies), 'error':error}},
             'github':self.store.meta('github', {}),
+            'gtahub':self.store.meta('gtahub', {}),
         }
 
+    def source(self, name):
+        return self.gtahub if name.startswith(GTAHUB_PREFIX) else self.github
+
+    def resolve_repo(self, name):
+        metadata = self.source(name).metadata(name)
+        # Only the owner and project can be canonicalized by a remote API.
+        canonical = qualified_name(metadata['full_name'], name.startswith(GTAHUB_PREFIX))
+        return canonical, metadata
+
+    def check_branch(self, name, branch):
+        self.source(name).get('/repos/' + repo_path(name) + '/branches/' + quote(branch, safe=''))
+
     def branch_choices(self, value):
-        name = parse_repo(value)
-        metadata = self.github.metadata(name)
-        name = parse_repo(metadata['full_name'])
+        name, metadata = self.resolve_repo(parse_repo(value))
         default = metadata.get('default_branch') or ''
-        heads = self.github.heads({'full_name':name, 'mode':'all'})
+        heads = self.source(name).heads({'full_name':name, 'mode':'all'})
         if not isinstance(heads, dict) or any(not isinstance(branch, str) or not branch for branch in heads):
-            raise RemoteError('GitHub вернул некорректный список веток. Обнови список.')
+            raise RemoteError('Сервер вернул некорректный список веток. Обнови список.')
         branches = sorted(heads, key=lambda branch:(branch != default, branch.casefold(), branch))
         return {'full_name':name, 'default_branch':default, 'branches':branches}
 
@@ -123,16 +136,15 @@ class Watcher:
                 raise InputError('Этот репозиторий уже добавлен. Измени его настройки в списке.')
             if db.execute('SELECT count(*) FROM repos').fetchone()[0] >= 100:
                 raise InputError('Можно отслеживать до 100 репозиториев.')
-        meta = self.github.metadata(name)
-        canonical = parse_repo(meta['full_name'])
+        canonical, meta = self.resolve_repo(name)
         if tracking != 'releases' and mode == 'branch':
-            self.github.get('/repos/'+canonical+'/branches/'+quote(branch,safe=''))
+            self.check_branch(canonical, branch)
         try:
             with self.store.transaction() as db:
                 cursor = db.execute("""INSERT INTO repos
                     (full_name,display_name,url,description,mode,branch,interval_minutes,tracking,include_prereleases)
                     VALUES (?,?,?,?,?,?,?,?,?)""",
-                    (canonical,display_name,'https://github.com/'+canonical,str(meta.get('description') or '')[:500],
+                    (canonical,display_name,repo_url(canonical),str(meta.get('description') or '')[:500],
                      mode,branch,interval,tracking,prereleases))
                 repo_id = cursor.lastrowid
         except sqlite3.IntegrityError:
@@ -153,7 +165,7 @@ class Watcher:
             enabled = body.get('enabled', bool(old['enabled']))
             if type(enabled) is not bool:
                 raise InputError('Некорректное состояние мониторинга.')
-            # A label edit does not need a GitHub poll or a new baseline.
+            # A label edit does not need a poll or a new baseline.
             if display_name != old['display_name'] and (
                 mode, branch, interval, enabled, tracking, prereleases
             ) == (
@@ -212,7 +224,7 @@ class Watcher:
 
     def request_check(self, repo_id=None):
         with self.store.transaction() as db:
-            # A manual check never overrides a GitHub rate-limit cooldown.
+            # A manual check never overrides a server rate-limit cooldown.
             sql = 'UPDATE repos SET next_check=? WHERE enabled=1'
             args = [time.time()]
             if repo_id is not None:
@@ -226,16 +238,21 @@ class Watcher:
         if now-self.last_prune > 86400:
             self.store.prune()
             self.last_prune = now
-        if self.store.meta('github',{}).get('retry_at',0) > now:
+        due = [r for r in self.store.repos() if r['enabled'] and r['next_check'] <= now]
+        if not due:
             return
-        due = sorted((r for r in self.store.repos() if r['enabled'] and r['next_check'] <= now), key=lambda r:r['next_check'])
-        if due:
-            self.check_repo(due[0]['id'])
+        blocked = {client for key, client in [('github', self.github), ('gtahub', self.gtahub)]
+                   if self.store.meta(key, {}).get('retry_at', 0) > now}
+        for repo in sorted(due, key=lambda r:r['next_check']):
+            if self.source(repo['full_name']) not in blocked:
+                self.check_repo(repo['id'])
+                break
 
     def _branch_changes(self, repo):
-        heads = self.github.heads(repo)
+        source = self.source(repo['full_name'])
+        heads = source.heads(repo)
         if not isinstance(heads,dict) or any(not isinstance(k,str) or not isinstance(v,str) or not re.fullmatch(r'[0-9a-f]{40,64}',v) for k,v in heads.items()):
-            raise RemoteError('GitHub вернул некорректные данные веток. Повторим проверку.')
+            raise RemoteError('Сервер вернул некорректные данные веток. Повторим проверку.')
         old_heads = json.loads(repo['heads'])
         changes = []
         if repo['initialized']:
@@ -243,7 +260,7 @@ class Watcher:
                 old, new = old_heads.get(branch,''), heads.get(branch,'')
                 if old == new:
                     continue
-                details = self.github.details(repo['full_name'],old,new) if new else {'summary':'','author':'','commit_count':None}
+                details = source.details(repo['full_name'],old,new) if new else {'summary':'','author':'','commit_count':None}
                 kind = 'branch_created' if not old else 'branch_deleted' if not new else details.get('kind','push')
                 url = repo['url']+'/compare/'+old+'...'+new if old and new else repo['url']+'/commit/'+new if new else repo['url']+'/branches'
                 changes.append({'branch':branch,'old_sha':old,'sha':new,'kind':kind,'url':url,**{k:details.get(k) for k in ('summary','author','commit_count')}})
@@ -296,7 +313,7 @@ class Watcher:
             # A failed request must not advance that source or block the other one.
             if repo['tracking'] != 'commits':
                 try:
-                    releases = self.github.releases(repo['full_name'])
+                    releases = self.source(repo['full_name']).releases(repo['full_name'])
                 except RemoteError as exc:
                     errors.append(exc)
             if repo['tracking'] != 'releases':
@@ -311,7 +328,9 @@ class Watcher:
                 error = 'Ветка пока не существует. Продолжаем наблюдение.'
             with self.store.transaction() as db:
                 current = self.store.repo(repo_id, db)
-                if not current or current['revision'] != repo['revision'] or not current['enabled']:
+                # SQLite may reuse the ID if a monitor was removed during the request.
+                if (not current or current['full_name'] != repo['full_name']
+                        or current['revision'] != repo['revision'] or not current['enabled']):
                     return
                 if heads is not None:
                     db.execute('UPDATE repos SET heads=?,initialized=1 WHERE id=?', (json.dumps(heads), repo_id))
@@ -333,8 +352,8 @@ class Watcher:
             log.error('Repository check failed: %s',type(exc).__name__)
             if repo:
                 with self.store.transaction() as db:
-                    db.execute('UPDATE repos SET next_check=?,last_error=? WHERE id=? AND revision=?',
-                        (time.time()+repo['interval_minutes']*60,'Не удалось обработать ответ GitHub. Повторим проверку автоматически.',repo_id,repo['revision']))
+                    db.execute('UPDATE repos SET next_check=?,last_error=? WHERE id=? AND revision=? AND full_name=?',
+                        (time.time()+repo['interval_minutes']*60,'Не удалось обработать ответ сервера. Повторим проверку автоматически.',repo_id,repo['revision'],repo['full_name']))
         finally:
             self.checking.discard(repo_id)
             self.check_lock.release()
@@ -485,7 +504,7 @@ class Watcher:
         if command == '/start':
             self.repo_dialogue.clear()
         if command in ('/start','/help'):
-            self._send(settings,'<b>Git Watch</b>\nЛичный чат привязан. Доступ разрешён только тебе.\n\n/add — добавить репозиторий\n/versions — отметить установленные версии\n/status — состояние репозиториев\n/check — проверить сейчас\n/repos — список репозиториев\n/cancel — отменить добавление\n\nМожно просто прислать ссылку на GitHub. Незавершённое добавление продолжается командой /add.',keyboard=self.repo_dialogue.keyboard(settings))
+            self._send(settings,'<b>Git Watch</b>\nЛичный чат привязан. Доступ разрешён только тебе.\n\n/add — добавить репозиторий\n/versions — отметить установленные версии\n/status — состояние репозиториев\n/check — проверить сейчас\n/repos — список репозиториев\n/cancel — отменить добавление\n\nМожно просто прислать ссылку на GitHub или git.gtahub.st. Незавершённое добавление продолжается командой /add.',keyboard=self.repo_dialogue.keyboard(settings))
         elif command == '/versions' or text == '📦 Версии':
             self.versions.show(settings)
         elif self.repo_dialogue.handle(update,settings,text,command):
@@ -503,7 +522,8 @@ class Watcher:
                 scope = {'commits':'Коммиты', 'releases':'Релизы', 'both':'Коммиты и релизы'}[repo['tracking']]
                 if repo['include_prereleases']:
                     scope += ' + бета'
-                line = f"{repo_title(repo)} · {scope} · {state} · {repo['interval_minutes']} мин"
+                host = 'GTA HUB' if repo['full_name'].startswith(GTAHUB_PREFIX) else 'GitHub'
+                line = f"{repo_title(repo)} · {host} · {scope} · {state} · {repo['interval_minutes']} мин"
                 remaining -= len(line.encode('utf-16-le')) // 2 + 1
                 if index == 20 or remaining < 0:
                     lines.append('Остальные репозитории доступны на сайте.')

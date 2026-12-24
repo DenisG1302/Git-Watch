@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Watch GitHub repositories with Telegram notifications." data-i18n-content="description">
+  <meta name="description" content="Watch repositories on GitHub and git.gtahub.st with Telegram notifications." data-i18n-content="description">
   <meta name="theme-color" content="#080910">
   <title>Git Watch · Repositories</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
@@ -139,7 +139,7 @@
         <button type="button" class="icon-button" data-close="repo-dialog" data-i18n-aria-label="close"><i class="icon x"></i></button>
       </header>
       <div class="dialog-body">
-        <label><span data-i18n="githubUrl"></span><input name="url" required autocomplete="off" maxlength="300" placeholder="https://github.com/owner/repository"></label>
+        <label><span data-i18n="repositoryUrl"></span><input name="url" required autocomplete="off" maxlength="300" placeholder="https://git.gtahub.st/owner/repository" aria-describedby="private-hint"></label>
         <p class="field-help" data-i18n="privateRepoHelp" id="private-hint"></p>
         <label><span data-i18n="trackingName"></span><small data-i18n="optional"></small>
           <input name="display_name" maxlength="80" autocomplete="off" data-i18n-placeholder="namePlaceholder" aria-describedby="name-hint">

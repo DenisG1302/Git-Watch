@@ -2,9 +2,8 @@
 import html
 import re
 import time
-from urllib.parse import quote
 
-from .clients import InputError, RemoteError, parse_repo, repo_title, validate_repo
+from .clients import InputError, RemoteError, parse_repo, repo_title, repo_url, validate_repo
 
 MAIN_KEYBOARD = [['➕ Добавить репозиторий'], ['📦 Версии', '📊 Статус'], ['↻ Проверить']]
 MODE_KEYBOARD = [['Только коммиты', 'Только релизы'], ['Коммиты и релизы'], ['Отмена']]
@@ -88,7 +87,7 @@ class RepositoryDialogue:
         else:
             branch_prompt = 'Список веток пока недоступен. Нажми «↻ Обновить ветки», чтобы повторить загрузку.'
         messages = {
-            'url': '<b>Добавить репозиторий</b>\nПришли ссылку на GitHub или <code>owner/repository</code>.',
+            'url': '<b>Добавить репозиторий</b>\nПришли ссылку на GitHub или git.gtahub.st. Для GitHub достаточно <code>owner/repository</code>.',
             'mode': f'<b>{name}</b>\nЧто отслеживать?',
             'branches': f'<b>{name}</b>\nКакие ветки проверять?',
             'prereleases': f'<b>{name}</b>\nПрисылать предварительные релизы (например, бета и RC)?',
@@ -104,11 +103,10 @@ class RepositoryDialogue:
         existing = {repo['full_name'].lower() for repo in self.w.store.repos()}
         if name.lower() in existing:
             raise InputError('Этот репозиторий уже добавлен. Его настройки доступны на сайте.')
-        metadata = self.w.github.metadata(name)
-        name = parse_repo(metadata['full_name'])
+        name, _ = self.w.resolve_repo(name)
         if name.lower() in existing:
             raise InputError('Этот репозиторий уже добавлен. Его настройки доступны на сайте.')
-        flow.update(full_name=name, url='https://github.com/' + name, stage='mode')
+        flow.update(full_name=name, url=repo_url(name), stage='mode')
         self.save(flow)
 
     def handle(self, update, settings, text, command):
@@ -189,7 +187,7 @@ class RepositoryDialogue:
                     if branch not in flow['branches']:
                         raise InputError('Выбери ветку из списка ниже. Если она появилась недавно, нажми «↻ Обновить ветки».')
                     _, _, branch, _ = validate_repo({**flow, 'branch':branch})
-                    self.w.github.get('/repos/' + flow['full_name'] + '/branches/' + quote(branch, safe=''))
+                    self.w.check_branch(flow['full_name'], branch)
                     flow.update(branch=branch, stage='interval')
                 self.save(flow)
             elif flow['stage'] == 'interval':
