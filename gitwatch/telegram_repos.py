@@ -3,10 +3,12 @@ import html
 import re
 import time
 
-from .clients import InputError, RemoteError, parse_repo, repo_title, repo_url, validate_repo
+from .clients import InputError, RemoteError, parse_repo, repo_title, validate_repo
+from .hosts import repo_url, uses_tags
 
 MAIN_KEYBOARD = [['➕ Добавить репозиторий'], ['📦 Версии', '📊 Статус'], ['↻ Проверить']]
 MODE_KEYBOARD = [['Только коммиты', 'Только релизы'], ['Коммиты и релизы'], ['Отмена']]
+TAG_KEYBOARD = [['Только коммиты', 'Только теги'], ['Коммиты и теги'], ['Отмена']]
 BRANCH_MODE_KEYBOARD = [['Все ветки', 'Основная ветка'], ['Выбрать ветку'], ['Отмена']]
 RELEASE_KEYBOARD = [['Только стабильные'], ['Включить предварительные'], ['Отмена']]
 INTERVAL_KEYBOARD = [['1 мин', '5 мин', '15 мин'], ['30 мин', '60 мин'], ['Отмена']]
@@ -39,7 +41,7 @@ class RepositoryDialogue:
         flow = self.load(settings)
         stage = flow.get('stage')
         if stage == 'mode':
-            return MODE_KEYBOARD
+            return TAG_KEYBOARD if uses_tags(flow['full_name']) else MODE_KEYBOARD
         if stage == 'branches':
             return BRANCH_MODE_KEYBOARD
         if stage == 'prereleases':
@@ -87,13 +89,16 @@ class RepositoryDialogue:
         else:
             branch_prompt = 'Список веток пока недоступен. Нажми «↻ Обновить ветки», чтобы повторить загрузку.'
         messages = {
-            'url': '<b>Добавить репозиторий</b>\nПришли ссылку на GitHub или git.gtahub.st. Для GitHub достаточно <code>owner/repository</code>.',
+            'url': '<b>Добавить репозиторий</b>\nПришли ссылку на проект GitHub, GitLab, GitFlic или другой площадки из /hosts. Для GitHub достаточно <code>owner/repo</code>.',
             'mode': f'<b>{name}</b>\nЧто отслеживать?',
             'branches': f'<b>{name}</b>\nКакие ветки проверять?',
             'prereleases': f'<b>{name}</b>\nПрисылать предварительные релизы (например, бета и RC)?',
             'branch': f'<b>{name}</b>\n{branch_prompt}',
             'interval': f'<b>{name}</b>\nКак часто проверять? Выбери интервал или пришли целое число минут от 1 до 1440.',
         }
+        if flow.get('full_name') and uses_tags(flow['full_name']):
+            messages['mode'] = f'<b>{name}</b>\nЗдесь доступны коммиты и теги. Что отслеживать?'
+            messages['prereleases'] = f'<b>{name}</b>\nПрисылать теги предварительных версий (бета, RC)?'
         text = (html.escape(error) + '\n\n' if error else '') + messages[flow['stage']]
         text += '\n\n/cancel — отменить добавление'
         self.w._send(settings, text, keyboard=self.keyboard(settings))
@@ -150,12 +155,13 @@ class RepositoryDialogue:
                 self.accept_url(flow, text)
             elif flow['stage'] == 'prereleases':
                 if text not in ('Только стабильные', 'Включить предварительные'):
-                    raise InputError('Выбери тип релизов кнопкой ниже.')
+                    raise InputError('Выбери тип версий кнопкой ниже.')
                 flow.update(include_prereleases=text == 'Включить предварительные',
                             stage='interval' if flow['tracking'] == 'releases' else 'branches')
                 self.save(flow)
-            elif flow['stage'] == 'mode' and text in ('Только коммиты', 'Только релизы', 'Коммиты и релизы'):
-                tracking = {'Только коммиты':'commits', 'Только релизы':'releases', 'Коммиты и релизы':'both'}[text]
+            elif flow['stage'] == 'mode' and text in ('Только коммиты', 'Только релизы', 'Коммиты и релизы', 'Только теги', 'Коммиты и теги'):
+                tracking = {'Только коммиты':'commits', 'Только релизы':'releases', 'Коммиты и релизы':'both',
+                            'Только теги':'releases', 'Коммиты и теги':'both'}[text]
                 flow.update(tracking=tracking, mode='all', branch='', include_prereleases=False,
                             stage='branches' if tracking == 'commits' else 'prereleases')
                 self.save(flow)
@@ -167,7 +173,8 @@ class RepositoryDialogue:
                 mode = modes.get(text.lower())
                 if not mode:
                     if flow['stage'] == 'mode':
-                        raise InputError('Выбери коммиты, релизы или оба варианта.')
+                        versions = 'теги' if uses_tags(flow['full_name']) else 'релизы'
+                        raise InputError(f'Выбери коммиты, {versions} или оба варианта.')
                     raise InputError('Выбери «Все ветки», «Основная ветка» или «Выбрать ветку».')
                 flow.update(mode=mode, branch='', stage='branch' if mode == 'branch' else 'interval')
                 flow.pop('branches', None)
@@ -205,7 +212,7 @@ class RepositoryDialogue:
                 mode = {'all':'Все ветки', 'default':'Основная ветка', 'branch':repo['branch']}[repo['mode']]
                 scope = '' if repo['tracking'] == 'releases' else '\nВетки: ' + html.escape(mode)
                 if repo['tracking'] != 'commits':
-                    scope += '\nРелизы: ' + ('включая предварительные' if repo['include_prereleases'] else 'только стабильные')
+                    scope += ('\nТеги: ' if uses_tags(repo['full_name']) else '\nРелизы: ') + ('включая предварительные' if repo['include_prereleases'] else 'только стабильные')
                 completed_reply = ('<b>Репозиторий добавлен</b>\n' + html.escape(repo_title(repo))
                     + scope + f'\nИнтервал: {minutes} мин'
                     + '\n\nУже доступен на сайте. Первый опрос запомнит текущее состояние; затем начнут приходить новые изменения.')

@@ -7,9 +7,16 @@ import sqlite3
 import threading
 import time
 from urllib.parse import quote
-from .clients import (GTAHUB_PREFIX, GitHub, GtaHub, InputError, RemoteError, Telegram,
-                      event_text, parse_repo, qualified_name, repo_path, repo_title, repo_url,
+from .clients import (GitHub, Forgejo, Gitee, InputError, RemoteError, Telegram,
+                      event_text, parse_repo, repo_title,
                       tracking_options, validate_display_name, validate_repo)
+from .hosts import (GITHUB, GTAHUB, HOSTS, TAG_ONLY, change_url, host_label, qualified_name,
+                    rate_key, repo_host, repo_path, repo_url, uses_tags, version_url)
+from .bitbucket import Bitbucket
+from .gitlab import GitLab
+from .gitflic import GitFlic
+from .gitverse import GitVerse
+from .sourcehut import SourceHut
 from .store import Store
 from .telegram_repos import MAIN_KEYBOARD, RepositoryDialogue
 from .telegram_versions import VersionDialogue
@@ -30,7 +37,11 @@ class Watcher:
         if not isinstance(proxies, dict) or any(k not in ('http','https') or not isinstance(v,str) for k,v in proxies.items()):
             raise ValueError('Invalid telegram-proxy.json; expected an http/https proxy mapping')
         self.github = GitHub(self.store)
-        self.gtahub = GtaHub(self.store)
+        adapters = {'gitlab':GitLab, 'gitflic':GitFlic, 'gitverse':GitVerse, 'bitbucket':Bitbucket,
+                    'forgejo':Forgejo, 'gitee':Gitee, 'sourcehut':SourceHut}
+        self.clients = {host:adapters[kind](self.store, host) for host, (_, kind) in HOSTS.items()
+                        if host != GITHUB}
+        self.gtahub = self.clients[GTAHUB]
         self.telegram = Telegram(proxies)
         self.repo_dialogue = RepositoryDialogue(self)
         self.versions = VersionDialogue(self)
@@ -75,6 +86,7 @@ class Watcher:
         repos = self.store.repos()
         for repo in repos:
             repo['heads'] = json.loads(repo['heads'])
+            repo['latest_url'] = version_url(repo) if repo['latest_tag'] else ''
             repo['checking'] = repo['id'] in self.checking
             repo['enabled'] = bool(repo['enabled'])
             repo['include_prereleases'] = bool(repo['include_prereleases'])
@@ -97,6 +109,9 @@ class Watcher:
             'now':time.time(), 'started_at':self.started_at,
             'running':bool(self.threads) and all(t.is_alive() for t in self.threads),
             'repos':repos, 'events':events,
+            'hosts':{host:{'label':label, 'kind':kind, 'tags':kind in TAG_ONLY}
+                     for host, (label, kind) in HOSTS.items()},
+            'cooldowns':self.cooldowns(repos),
             'stats':{'active':sum(r['enabled'] for r in repos),'events':recent,'pending':pending},
             'settings':{'revision':settings['revision'], 'github_configured':bool(settings['github_token']),
                 'telegram':{'configured':bool(settings['telegram_token']), 'username':settings['username'],
@@ -107,16 +122,27 @@ class Watcher:
         }
 
     def source(self, name):
-        return self.gtahub if name.startswith(GTAHUB_PREFIX) else self.github
+        host = repo_host(name)
+        return self.github if host == GITHUB else self.clients[host]
+
+    def cooldowns(self, repos):
+        now = time.time()
+        hosts = {repo_host(repo['full_name']) for repo in repos}
+        with self.store.transaction() as db:
+            return {host:until for host in hosts
+                    if (until := self.store.meta(rate_key(host), {}, db).get('retry_at', 0)) > now}
 
     def resolve_repo(self, name):
         metadata = self.source(name).metadata(name)
         # Only the owner and project can be canonicalized by a remote API.
-        canonical = qualified_name(metadata['full_name'], name.startswith(GTAHUB_PREFIX))
+        canonical = qualified_name(metadata['full_name'], repo_host(name))
         return canonical, metadata
 
     def check_branch(self, name, branch):
-        self.source(name).get('/repos/' + repo_path(name) + '/branches/' + quote(branch, safe=''))
+        if HOSTS[repo_host(name)][1] in ('github', 'forgejo', 'gitee'):
+            self.source(name).get('/repos/' + repo_path(name) + '/branches/' + quote(branch, safe=''))
+        else:
+            self.source(name).check_branch(name, branch)
 
     def branch_choices(self, value):
         name, metadata = self.resolve_repo(parse_repo(value))
@@ -241,10 +267,9 @@ class Watcher:
         due = [r for r in self.store.repos() if r['enabled'] and r['next_check'] <= now]
         if not due:
             return
-        blocked = {client for key, client in [('github', self.github), ('gtahub', self.gtahub)]
-                   if self.store.meta(key, {}).get('retry_at', 0) > now}
+        blocked = self.cooldowns(due)
         for repo in sorted(due, key=lambda r:r['next_check']):
-            if self.source(repo['full_name']) not in blocked:
+            if repo_host(repo['full_name']) not in blocked:
                 self.check_repo(repo['id'])
                 break
 
@@ -260,11 +285,38 @@ class Watcher:
                 old, new = old_heads.get(branch,''), heads.get(branch,'')
                 if old == new:
                     continue
-                details = source.details(repo['full_name'],old,new) if new else {'summary':'','author':'','commit_count':None}
+                # Bound optional requests when a mirror updates many branches at once.
+                details = {'summary':'','author':'','commit_count':None}
+                if new and len(changes) < 10:
+                    details = source.details(repo['full_name'],old,new)
                 kind = 'branch_created' if not old else 'branch_deleted' if not new else details.get('kind','push')
-                url = repo['url']+'/compare/'+old+'...'+new if old and new else repo['url']+'/commit/'+new if new else repo['url']+'/branches'
+                url = change_url(repo, old, new)
                 changes.append({'branch':branch,'old_sha':old,'sha':new,'kind':kind,'url':url,**{k:details.get(k) for k in ('summary','author','commit_count')}})
         return heads, changes
+
+    def _fetch_releases(self, repo):
+        name = repo['full_name']
+        source = self.source(name)
+        try:
+            releases = source.releases(name)
+        except RemoteError as exc:
+            if isinstance(source, Forgejo) and exc.status == 403:
+                raise RemoteError(host_label(name) + ' · Нет доступа к релизам. Для отслеживания веток выбери «Только коммиты».',
+                                  status=403) from None
+            raise
+        if not isinstance(source, GitFlic) or not repo['releases_initialized']:
+            return releases
+        # The public GitFlic list has no files. Load details for new notifications
+        # before entering the write transaction, without replaying the baseline.
+        with self.store.transaction() as db:
+            seen = set(map(tuple, db.execute('SELECT release_id,kind FROM seen_releases WHERE repo_id=?',
+                                            (repo['id'],))))
+        for i in range(len(releases)-1, max(-1, len(releases)-11), -1):
+            item = releases[i]
+            if ((item['release_id'], item['kind']) not in seen
+                    and (item['kind'] == 'release' or repo['include_prereleases'])):
+                releases[i] = source.enrich_release(name, item)
+        return releases
 
     def _record_releases(self, db, repo, releases, changes):
         latest = None
@@ -313,7 +365,7 @@ class Watcher:
             # A failed request must not advance that source or block the other one.
             if repo['tracking'] != 'commits':
                 try:
-                    releases = self.source(repo['full_name']).releases(repo['full_name'])
+                    releases = self._fetch_releases(repo)
                 except RemoteError as exc:
                     errors.append(exc)
             if repo['tracking'] != 'releases':
@@ -504,7 +556,14 @@ class Watcher:
         if command == '/start':
             self.repo_dialogue.clear()
         if command in ('/start','/help'):
-            self._send(settings,'<b>Git Watch</b>\nЛичный чат привязан. Доступ разрешён только тебе.\n\n/add — добавить репозиторий\n/versions — отметить установленные версии\n/status — состояние репозиториев\n/check — проверить сейчас\n/repos — список репозиториев\n/cancel — отменить добавление\n\nМожно просто прислать ссылку на GitHub или git.gtahub.st. Незавершённое добавление продолжается командой /add.',keyboard=self.repo_dialogue.keyboard(settings))
+            self._send(settings,'<b>Git Watch</b>\nЛичный чат привязан. Доступ разрешён только тебе.\n\n/add — добавить репозиторий\n/versions — отметить установленные версии\n/status — состояние репозиториев\n/check — проверить сейчас\n/repos — список репозиториев\n/cancel — отменить добавление\n\nМожно просто прислать ссылку на репозиторий. Список площадок — /hosts. Незавершённое добавление продолжается командой /add.',keyboard=self.repo_dialogue.keyboard(settings))
+        elif command == '/hosts':
+            lines = ['<b>Поддерживаемые площадки</b>', '']
+            for host, (label, kind) in HOSTS.items():
+                suffix = ' · теги' if kind in TAG_ONLY else ''
+                lines.append(f'{html.escape(label)} · <code>{html.escape(host)}</code>{suffix}')
+            lines.append('\nПришли HTTPS-ссылку на проект. Для GitHub достаточно <code>owner/repo</code>.')
+            self._send(settings,'\n'.join(lines),keyboard=self.repo_dialogue.keyboard(settings))
         elif command == '/versions' or text == '📦 Версии':
             self.versions.show(settings)
         elif self.repo_dialogue.handle(update,settings,text,command):
@@ -519,10 +578,11 @@ class Watcher:
             remaining = 3900
             for index, repo in enumerate(repos):
                 state = 'Пауза' if not repo['enabled'] else 'Ошибка проверки' if repo['last_error'] else 'Наблюдение' if initialized(repo) else 'Первый опрос'
-                scope = {'commits':'Коммиты', 'releases':'Релизы', 'both':'Коммиты и релизы'}[repo['tracking']]
+                versions = 'Теги' if uses_tags(repo['full_name']) else 'Релизы'
+                scope = {'commits':'Коммиты', 'releases':versions, 'both':'Коммиты и ' + versions.lower()}[repo['tracking']]
                 if repo['include_prereleases']:
                     scope += ' + бета'
-                host = 'GTA HUB' if repo['full_name'].startswith(GTAHUB_PREFIX) else 'GitHub'
+                host = host_label(repo['full_name'])
                 line = f"{repo_title(repo)} · {host} · {scope} · {state} · {repo['interval_minutes']} мин"
                 remaining -= len(line.encode('utf-16-le')) // 2 + 1
                 if index == 20 or remaining < 0:
@@ -533,7 +593,7 @@ class Watcher:
                 lines.append('Нажми «➕ Добавить репозиторий» или отправь /add, чтобы начать наблюдение.')
             self._send(settings,'\n'.join(lines),keyboard=self.repo_dialogue.keyboard(settings))
         elif text:
-            self._send(settings,'Доступные команды: /add, /versions, /status, /repos, /check, /cancel. Для продолжения добавления отправь /add.',keyboard=self.repo_dialogue.keyboard(settings))
+            self._send(settings,'Доступные команды: /add, /hosts, /versions, /status, /repos, /check, /cancel. Для продолжения добавления отправь /add.',keyboard=self.repo_dialogue.keyboard(settings))
         return True
 
     def deliver_once(self):

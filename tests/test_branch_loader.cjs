@@ -64,3 +64,18 @@ test('errors clear old choices and retry can recover, including empty repositori
   assert.equal(loader.state.error,'');
   assert.deepEqual(loader.state.branches,[]);
 });
+
+test('host registry handles nested GitLab groups and site-specific links',()=>{
+  class Loader extends BranchLoader {
+    static hosts={...BranchLoader.hosts,'gitlab.com':{kind:'gitlab'},'gitflic.ru':{kind:'gitflic'},
+      'bitbucket.org':{kind:'bitbucket'},'git.sr.ht':{kind:'sourcehut'},'codeberg.org':{kind:'forgejo'}};
+  }
+  for(const [host,path] of [['gitlab.com','a/b/project/-/releases'],['gitflic.ru','project/team/project/release'],
+    ['bitbucket.org','team/project/src'],['git.sr.ht','~name/project/refs'],['codeberg.org','team/project.git']]){
+    assert.deepEqual(Loader.parse('https://'+host+'/'+path),{host,project:'project'});
+  }
+  for(const url of ['https://gitlab.com.evil.test/a/b','gitlab.com/a/b/-/tree/main','gitflic.ru/name/project',
+    'https://git.sr.ht/name/project','gitlab.com/a/../b','https://constructor/a/b','codeberg.org/a/b/c']){
+    assert.equal(Loader.parse(url),null,url);
+  }
+});

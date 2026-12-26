@@ -1,14 +1,14 @@
 <div align="center">
   <img src="gitwatch/static/favicon.svg" width="72" height="72" alt="Git Watch">
   <h1>Git Watch</h1>
-  <p>GitHub and GTA HUB updates in Telegram.</p>
+  <p>Git repository updates in Telegram.</p>
   <p><strong>Python 3.11+ · local web dashboard · Raspberry Pi, Linux and Windows</strong></p>
   <p><a href="#quick-start">Quick start</a> · <a href="#screenshots">Screenshots</a> · <a href="README.ru.md">Русский</a></p>
 </div>
 
 ---
 
-Get Telegram notifications for commits, releases or both on GitHub and [GTA HUB](https://git.gtahub.st/). Git Watch checks each repository on its own schedule, even when your browser is closed.
+Track commits and releases on GitHub, GitLab, GitFlic, GitVerse, Codeberg, Gitea, Gitee, GTA HUB and more. Git Watch checks each repository on its own schedule and sends updates to Telegram, even when your browser is closed.
 
 ![Git Watch dashboard with named monitors, Telegram status and check intervals](assets/screenshots/en/dashboard.png)
 
@@ -48,7 +48,7 @@ py -3 -m venv .venv
 
 </details>
 
-Open **http://127.0.0.1:8788**. Keep the process running; press `Ctrl+C` to stop it.
+Open **http://127.0.0.1:8788**. Keep the process running. Press `Ctrl+C` to stop it.
 
 The dashboard starts in your browser's language (English or Russian). Your selection in **EN / RU** is saved in the browser.
 
@@ -56,7 +56,9 @@ The dashboard starts in your browser's language (English or Russian). Your selec
 2. For private GitHub repositories or a higher GitHub request limit, add a GitHub token. A fine-grained token needs **Contents: Read-only** for the selected repositories.
 3. Click **Add repository** or send `/add` to the bot. Paste a repository URL and choose what to watch and how often. Use **Releases only** to skip pushes. The first check saves existing versions silently.
 
-For public GTA HUB repositories, use `https://git.gtahub.st/owner/repo`. Git Watch only sends your GitHub token to GitHub. The short form `owner/repo` selects GitHub.
+Open **Supported hosts** in the form or send `/hosts` to see all 20 sites. Paste a public URL such as `https://gitlab.com/group/subgroup/repo` or `https://gitflic.ru/project/owner/repo`. The shortcut `owner/repo` and private access are specific to GitHub.
+
+Bitbucket and SourceHut track tags as versions. SourceHut exposes the last 20 tags. GitLab, Bitbucket and SourceHut use tag names to identify pre-releases. GitFlic and GitVerse rely on data from public web pages.
 
 ## Screenshots
 
@@ -80,6 +82,6 @@ sudo bash scripts/install.sh
 
 This creates a systemd service bound to localhost. To use a trusted LAN, pass your device's private IP as the first argument to `install.sh`. For an installed Git checkout, update with `bash scripts/update.sh`.
 
-**The dashboard has no login. Keep it on localhost or a trusted LAN; do not expose it directly to the internet.** Tokens and settings are stored in `data/`, which is excluded from Git. Optional Telegram proxy URLs go in `data/telegram-proxy.json` under the `http` and `https` keys. Back up private data with `.venv/bin/python scripts/backup.py`; keep the resulting `backups/` archives private.
+**The dashboard has no login. Keep it on localhost or a trusted LAN. Do not expose it directly to the internet.** Tokens and settings are stored in `data/`, which is excluded from Git. Optional Telegram proxy URLs go in `data/telegram-proxy.json` under the `http` and `https` keys. Back up private data with `.venv/bin/python scripts/backup.py`. Keep the resulting `backups/` archives private.
 
 <sub>Night lights from [NASA Earth Observatory, Black Marble 2016](https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps/) · [Manrope](gitwatch/static/fonts/LICENSE) · [Lucide and Simple Icons](gitwatch/static/icons/LICENSE)</sub>

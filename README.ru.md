@@ -1,14 +1,14 @@
 <div align="center">
   <img src="gitwatch/static/favicon.svg" width="72" height="72" alt="Git Watch">
   <h1>Git Watch</h1>
-  <p>Обновления GitHub и GTA HUB в Telegram.</p>
+  <p>Обновления Git-репозиториев в Telegram.</p>
   <p><strong>Python 3.11+ · локальная веб-панель · Raspberry Pi, Linux и Windows</strong></p>
   <p><a href="#быстрый-запуск">Быстрый запуск</a> · <a href="#скриншоты">Скриншоты</a> · <a href="README.md">English</a></p>
 </div>
 
 ---
 
-Отслеживайте коммиты и релизы на GitHub и [GTA HUB](https://git.gtahub.st/) с уведомлениями в Telegram. Git Watch проверяет каждый репозиторий по своему расписанию даже при закрытом браузере.
+Отслеживайте коммиты и релизы на GitHub, GitLab, GitFlic, GitVerse, Codeberg, Gitea, Gitee, GTA HUB и других площадках. Git Watch проверяет каждый репозиторий по своему расписанию и присылает обновления в Telegram даже при закрытом браузере.
 
 ![Панель Git Watch: имена отслеживаний, состояние Telegram и интервалы проверок](assets/screenshots/dashboard.png)
 
@@ -56,7 +56,9 @@ py -3 -m venv .venv
 2. Для приватных репозиториев GitHub или повышения лимита запросов к GitHub добавьте токен. Для fine-grained token достаточно **Contents: Read-only** у выбранных репозиториев.
 3. Нажмите **Добавить репозиторий** или отправьте боту `/add`. Укажите репозиторий, выберите режим и интервал. Чтобы отключить пуши, выберите **Только релизы**. Первый опрос запомнит существующие версии без уведомлений.
 
-Для публичных репозиториев GTA HUB укажите `https://git.gtahub.st/owner/repo`. Git Watch отправляет токен GitHub только на GitHub. Короткая запись `owner/repo` выбирает GitHub.
+Все 20 площадок перечислены в форме под ссылкой **Поддерживаемые площадки** и в боте по команде `/hosts`. Вставьте адрес публичного проекта, например `https://gitlab.com/group/subgroup/repo` или `https://gitflic.ru/project/owner/repo`. Короткая запись `owner/repo` и доступ к приватным проектам работают только для GitHub.
+
+На Bitbucket и SourceHut версии отслеживаются по тегам. В ленте SourceHut видны последние 20 тегов. Для GitLab, Bitbucket и SourceHut приложение определяет предварительные версии по имени тега. Для GitFlic и GitVerse используются данные публичных страниц.
 
 ## Скриншоты
 

@@ -511,6 +511,12 @@ dialog input:not([type=checkbox]):focus,dialog select:focus,.search-field:focus-
 .check-field input { accent-color: var(--lavender); width: 17px; height: 17px; margin: 0; cursor: pointer }
 .field-help,.credits { color: var(--muted); font-size: 12px; line-height: 1.55 }
 .field-help:empty { display: none }
+#host-guide { margin-top: 5px }
+#host-guide summary { cursor: pointer; color: var(--lavender); width: fit-content; font-weight: 650 }
+#host-guide summary:hover { color: white }
+#host-list { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,200px),1fr)); gap: 8px 14px; padding: 14px; margin: 8px 0 0; border: 1px solid var(--line); border-radius: 12px; list-style: none }
+#host-list strong { display: block; color: #e9e9f4 }
+#host-list span { display: block; overflow-wrap: anywhere }
 :is(label,h3)+.field-help { margin-top: -12px }
 .dialog-body a { color: var(--lavender) }
 .form-grid { display: grid; grid-template-columns: minmax(0,1.5fr) minmax(0,1fr); gap: 15px }

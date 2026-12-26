@@ -21,9 +21,9 @@ class DashboardLanguageTests(unittest.TestCase):
 
     def test_validation_uses_requested_language_and_preserves_default(self):
         for language, expected, code in [
-            ('en-US,en;q=0.9', 'Enter a repository URL on github.com or git.gtahub.st.', 'en'),
-            ('en;q=0.5,ru;q=0.9', 'Укажи ссылку на репозиторий github.com или git.gtahub.st.', 'ru'),
-            ('', 'Укажи ссылку на репозиторий github.com или git.gtahub.st.', 'ru'),
+            ('en-US,en;q=0.9', 'Enter a repository URL from a supported host.', 'en'),
+            ('en;q=0.5,ru;q=0.9', 'Укажи ссылку на репозиторий с поддерживаемой площадки.', 'ru'),
+            ('', 'Укажи ссылку на репозиторий с поддерживаемой площадки.', 'ru'),
         ]:
             with self.subTest(language=language):
                 response = self.client.post('/api/repos', json={'url': ''}, headers={

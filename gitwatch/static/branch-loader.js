@@ -2,16 +2,41 @@
 
 // Keep a late response from replacing choices for a different repository.
 class GitWatchBranchLoader {
-  // The form uses the same URL rules for the name hint and automatic branch lookup.
+  // The server provides the complete host registry. The original two hosts
+  // are available before the dashboard's initial state request completes.
+  static hosts = {'github.com':{kind:'github'}, 'git.gtahub.st':{kind:'forgejo'}};
+  static parse(url) {
+    if (!url || url.length > 300) return null;
+    const clean = url.trim().replace(/\/$/, '');
+    const https = /^https:\/\//i.test(clean);
+    const parts = clean.replace(/^https:\/\//i, '').split('/');
+    let host = parts[0].toLowerCase();
+    if (Object.hasOwn(this.hosts, host)) parts.shift();
+    else if (https) return null;
+    else host = 'github.com';
+    const {kind} = this.hosts[host];
+    if (kind === 'gitflic' && parts.shift() !== 'project') return null;
+    if (kind === 'gitlab') {
+      if (parts.slice(-2).join('/') === '-/releases') parts.splice(-2);
+      if (parts.includes('-')) return null;
+    } else {
+      const suffix = {gitflic:'release',sourcehut:'refs',bitbucket:'src'}[kind] || 'releases';
+      if (parts.length === 3 && parts[2] === suffix) parts.pop();
+      if (parts.length !== 2) return null;
+    }
+    if (parts.length < 2) return null;
+    if (kind === 'sourcehut') {
+      if (!parts[0].startsWith('~')) return null;
+      parts[0] = parts[0].slice(1);
+    }
+    if (kind === 'github' && !/^[a-z0-9][a-z0-9-]{0,38}$/i.test(parts[0])) return null;
+    if (kind === 'forgejo' && parts[0].length > 40) return null;
+    parts[parts.length-1] = parts.at(-1).replace(/\.git$/, '');
+    if (parts.some(p=>p === '.' || p === '..' || !/^[\w.-]{1,100}$/.test(p))) return null;
+    return {host, project:parts.at(-1)};
+  }
   static projectName(url) {
-    if (url.length > 300) return '';
-    const match = url.trim().match(/^(?:(?:https:\/\/)?(github\.com|git\.gtahub\.st)\/)?([\w.-]{1,40})\/([\w.-]+)(?:\/releases)?\/?$/i);
-    if (!match) return '';
-    const [, host, owner, project] = match;
-    if (owner === '.' || owner === '..') return '';
-    if (host?.toLowerCase() !== 'git.gtahub.st' && !/^[a-z0-9][a-z0-9-]{0,38}$/i.test(owner)) return '';
-    const name = project.replace(/\.git$/, '');
-    return name === '.' || name === '..' || name.length > 100 ? '' : name;
+    return this.parse(url)?.project || '';
   }
   constructor(fetcher, onChange, messages = {}) {
     this.fetcher = fetcher;

@@ -6,8 +6,8 @@ from urllib.parse import quote, unquote
 import requests
 
 
-class InputError(ValueError):
-    pass
+from .hosts import (HOSTS, InputError, host_label, parse_repo, rate_key, repo_host, repo_path,
+                    repo_url, uses_tags)
 
 
 class RemoteError(Exception):
@@ -17,37 +17,28 @@ class RemoteError(Exception):
         self.status = status
 
 
-GTAHUB_PREFIX = 'git.gtahub.st/'
-REPO_INPUT = re.compile(
-    r'(?:(?:https://)?(github\.com|git\.gtahub\.st)/)?'
-    r'([a-z0-9._-]+)/([a-z0-9._-]+)(?:/releases)?/?', re.I | re.ASCII
-)
+def valid_ref(name):
+    return (isinstance(name, str) and not re.search(r'[\x00-\x20\x7f\\\ud800-\udfff]', name)
+            and all(part not in ('', '.', '..') for part in name.split('/')))
 
 
-def repo_path(name):
-    """GitHub keeps its original owner/repo keys. GTA HUB keys include the host."""
-    return name.removeprefix(GTAHUB_PREFIX)
+def is_preview(tag):
+    return bool(re.search(r'(?:^|[-._+\d])(?:alpha|beta|rc|pre|preview|dev|nightly|snapshot|canary)(?=$|[\d._+-])',
+                          tag, re.I | re.ASCII))
 
 
-def repo_url(name):
-    return 'https://' + (name if name.startswith(GTAHUB_PREFIX) else 'github.com/' + name)
+def release_summary(title, tag, body):
+    title = str(title or '').strip()
+    notes = str(body or '').strip()
+    if title and title != tag:
+        notes = (title + '\n' + notes).strip()
+    return notes[:1249] + '…' if len(notes) > 1250 else notes
 
 
-def qualified_name(path, gtahub):
-    owner, _, project = path.partition('/')
-    pattern = r'[A-Za-z0-9_.-]{1,40}' if gtahub else r'[A-Za-z0-9][A-Za-z0-9-]{0,38}'
-    if (owner in ('.', '..') or not re.fullmatch(pattern, owner)
-            or project in ('.', '..') or not re.fullmatch(r'[A-Za-z0-9_.-]{1,100}', project)):
-        raise InputError('Укажи ссылку на репозиторий github.com или git.gtahub.st.')
-    return (GTAHUB_PREFIX if gtahub else '') + path
-
-
-def parse_repo(value):
-    match = REPO_INPUT.fullmatch(value.strip()) if isinstance(value, str) and len(value) <= 300 else None
-    if not match:
-        raise InputError('Укажи ссылку на репозиторий github.com или git.gtahub.st.')
-    host, owner, project = match.groups()
-    return qualified_name(owner + '/' + project.removesuffix('.git'), (host or '').lower() == 'git.gtahub.st')
+def safe_link(url, prefix):
+    return (isinstance(url, str) and len(url) <= 1024 and url.lower().startswith(prefix.lower())
+            and not any(part in ('.', '..') for part in unquote(url).replace('\\','/').split('/'))
+            and not any(c.isspace() or c in '"<>\\' for c in url))
 
 
 def validate_repo(body):
@@ -89,13 +80,15 @@ def tracking_options(body, previous=None):
 def release_record(name, row):
     """Keep published releases and download links on the original repository host."""
     invalid = RemoteError('Сервер вернул некорректный список релизов. Повторим проверку.')
+    if repo_host(name) == 'gitee.com' and isinstance(row, dict):
+        row = {**row, 'draft':row.get('draft', False), 'published_at':row.get('created_at')}
     if not isinstance(row, dict) or type(row.get('draft')) is not bool:
         raise invalid
     if row['draft']:
         return None
     tag = row.get('tag_name')
     if (type(row.get('id')) is not int or row['id'] <= 0 or type(row.get('prerelease')) is not bool
-            or not isinstance(tag, str) or not tag or not isinstance(row.get('published_at'), str)
+            or not valid_ref(tag) or not isinstance(row.get('published_at'), str)
             or not row['published_at'] or not isinstance(row.get('assets', []), list)):
         raise invalid
     base = repo_url(name) + '/releases/'
@@ -104,19 +97,11 @@ def release_record(name, row):
         if not isinstance(asset, dict) or asset.get('state', 'uploaded') != 'uploaded':
             continue
         url, label = asset.get('browser_download_url'), asset.get('name')
-        if (isinstance(label, str) and label and isinstance(url, str)
-                and url.lower().startswith(base.lower() + 'download/') and len(url) <= 1024
-                and not any(part in ('.', '..') for part in unquote(url).replace('\\','/').split('/'))
-                and not any(c.isspace() or c in '"<>\\' for c in url)):
+        if isinstance(label, str) and label and safe_link(url, base + 'download/'):
             downloads.append({'name':label[:80], 'url':url})
         if len(downloads) == 5:
             break
-    title = str(row.get('name') or '').strip()
-    notes = str(row.get('body') or '').strip()
-    if title and title != tag:
-        notes = (title + '\n' + notes).strip()
-    if len(notes) > 1250:
-        notes = notes[:1249] + '…'
+    notes = release_summary(row.get('name'), tag, row.get('body'))
     return {'release_id':row['id'], 'published_at':row['published_at'],
             'kind':'prerelease' if row['prerelease'] else 'release', 'tag':tag[:150],
             'summary':notes, 'url':base+'tag/'+quote(tag, safe=''), 'downloads':downloads}
@@ -242,43 +227,83 @@ class GitHub(RepositoryClient):
             raise RemoteError('GitHub вернул некорректный ответ. Повторим проверку.') from None
 
 
-class GtaHub(RepositoryClient):
-    """Anonymous access to the Forgejo API, isolated from GitHub and .netrc."""
-    page_size = 50
-    page_param = 'limit'
-    hash_field = 'id'
-    commit_path = '/git/commits/'
-    compare_query = ''
+class PublicClient:
+    """Anonymous access to fixed origins. Do not follow links or inherit credentials."""
+    api_prefix = ''
 
-    def get(self, path):
-        retry_at = self.store.meta('gtahub', {}).get('retry_at', 0)
+    def __init__(self, store, host):
+        self.store = store
+        self.host = host
+        self.label = HOSTS[host][0]
+        self.origin = 'https://' + {'bitbucket.org':'api.bitbucket.org'}.get(host, host)
+
+    def invalid(self):
+        return RemoteError(self.label + ' · Сервер вернул некорректный ответ.')
+
+    def unavailable(self, status):
+        return RemoteError(self.label + ' · Репозиторий или ветка не найдены или закрыты для публичного доступа.',
+                           status=status)
+
+    def _request(self, path, accept):
+        key = rate_key(self.host)
+        retry_at = self.store.meta(key, {}).get('retry_at', 0)
+        limited = self.label + ' · Лимит запросов исчерпан. Проверки продолжатся автоматически.'
         if retry_at > time.time():
-            raise RemoteError('GTA HUB ограничил частоту запросов. Проверки продолжатся автоматически.', retry_at, 429)
+            raise RemoteError(limited, retry_at, 429)
+        if not path.startswith('/') or path.startswith('//'):
+            raise self.invalid()
         try:
             with requests.Session() as session:
                 session.trust_env = False
-                r = session.get('https://git.gtahub.st/api/v1' + path,
-                                headers={'Accept':'application/json', 'User-Agent':'Git-Watch/1.0'},
+                r = session.get(self.origin + self.api_prefix + path,
+                                headers={'Accept':accept, 'User-Agent':'Git-Watch/1.0'},
                                 allow_redirects=False, timeout=(8, 25))
         except requests.RequestException:
-            raise RemoteError('Нет соединения с GTA HUB. Повторим проверку автоматически.') from None
+            raise RemoteError(self.label + ' · Нет соединения с сервером. Повторим проверку автоматически.') from None
         if r.status_code == 429:
             try:
                 delay = int(r.headers.get('Retry-After', '60'))
             except ValueError:
                 delay = 60
             retry_at = time.time() + max(1, min(86400, delay))
-            self.store.put_meta('gtahub', {'retry_at':retry_at})
-            raise RemoteError('GTA HUB ограничил частоту запросов. Проверки продолжатся автоматически.', retry_at, 429)
+            self.store.put_meta(key, {'retry_at':retry_at})
+            raise RemoteError(limited, retry_at, 429)
         if r.status_code in (401, 403, 404):
-            raise RemoteError('Репозиторий или ветка GTA HUB не найдены или закрыты для публичного доступа.',
-                              status=r.status_code)
+            raise self.unavailable(r.status_code)
         if r.status_code != 200:
-            raise RemoteError('GTA HUB временно не вернул данные. Повторим проверку.', status=r.status_code)
+            raise RemoteError(self.label + ' · Сервер временно не вернул данные. Повторим проверку.', status=r.status_code)
+        return r
+
+    def raw(self, path, accept='text/html'):
+        return self._request(path, accept).content
+
+    def page(self, path):
+        r = self._request(path, 'application/json')
         try:
-            return r.json()
+            return r.json(), r.headers
         except ValueError:
-            raise RemoteError('GTA HUB вернул некорректный ответ. Повторим проверку.') from None
+            raise self.invalid() from None
+
+    def get(self, path):
+        return self.page(path)[0]
+
+
+class Forgejo(PublicClient, RepositoryClient):
+    api_prefix = '/api/v1'
+    page_size = 50
+    page_param = 'limit'
+    hash_field = 'id'
+    commit_path = '/git/commits/'
+    compare_query = ''
+
+
+class Gitee(PublicClient, RepositoryClient):
+    api_prefix = '/api/v5'
+    page_size = 50
+    page_param = 'per_page'
+    hash_field = 'sha'
+    commit_path = '/commits/'
+    compare_query = ''
 
 
 class Telegram:
@@ -309,9 +334,12 @@ def repo_title(repo):
 
 def event_text(event):
     esc = lambda s: html.escape(str(s), quote=True)
-    host = 'GTA HUB' if event['full_name'].startswith(GTAHUB_PREFIX) else 'GitHub'
+    host = host_label(event['full_name'])
     if event['kind'] in ('release', 'prerelease'):
         title = 'Новый релиз' if event['kind'] == 'release' else 'Предварительный релиз'
+        tag_only = uses_tags(event['full_name'])
+        if tag_only:
+            title = 'Новый тег' if event['kind'] == 'release' else 'Предварительный тег'
         lines = [f'<b>{title}</b> · <code>{esc(event["tag"])}</code>', esc(repo_title(event))]
         if event['summary']:
             lines.append('\n' + esc(event['summary']))
@@ -320,7 +348,8 @@ def event_text(event):
             lines.append('\n<b>Скачать</b>')
             for asset in downloads:
                 lines.append(f'<a href="{esc(asset["url"])}">{esc(asset["name"])}</a>')
-        lines.append(f'\n<a href="{esc(event["url"])}">Релиз и все файлы на {host} →</a>')
+        action = 'Открыть тег' if tag_only else 'Открыть релиз'
+        lines.append(f'\n<a href="{esc(event["url"])}">{action} на {host} →</a>')
         return '\n'.join(lines)
     titles = {'push':'Новый пуш', 'rewrite':'История ветки изменена', 'branch_created':'Новая ветка', 'branch_deleted':'Ветка удалена'}
     lines = ['<b>'+titles.get(event['kind'],'Изменения в репозитории')+'</b>', esc(repo_title(event)), 'Ветка: <code>'+esc(event['branch'])+'</code>']

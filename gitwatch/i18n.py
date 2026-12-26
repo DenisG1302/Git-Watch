@@ -1,7 +1,13 @@
 """Translate server-generated dashboard errors without changing stored/user content."""
 
 ENGLISH = {
-    'Укажи ссылку на репозиторий github.com или git.gtahub.st.': 'Enter a repository URL on github.com or git.gtahub.st.',
+    'Нет доступа к релизам. Для отслеживания веток выбери «Только коммиты».': 'Release access denied. Select "Commits only" to track branches.',
+    'Сервер вернул некорректный ответ.': 'The server returned an invalid response.',
+    'Репозиторий или ветка не найдены или закрыты для публичного доступа.': 'The repository or branch was not found or is not public.',
+    'Нет соединения с сервером. Повторим проверку автоматически.': 'Could not connect to the server. Checks will retry automatically.',
+    'Лимит запросов исчерпан. Проверки продолжатся автоматически.': 'Rate limit reached. Checks will resume automatically.',
+    'Сервер временно не вернул данные. Повторим проверку.': 'No response from the server. The check will retry.',
+    'Укажи ссылку на репозиторий с поддерживаемой площадки.': 'Enter a repository URL from a supported host.',
     'Сервер вернул некорректные данные репозитория.': 'The server returned invalid repository data.',
     'Сервер вернул некорректный список релизов. Повторим проверку.': 'The server returned an invalid release list. The check will retry.',
     'Сервер вернул некорректный список веток.': 'The server returned an invalid branch list.',
@@ -72,7 +78,12 @@ ENGLISH = {
 
 
 def translate(message, language='ru'):
-    return ENGLISH.get(message, message) if language == 'en' else message
+    if language != 'en':
+        return message
+    host, sep, detail = message.partition(' · ')
+    if sep and detail in ENGLISH:
+        return host + ' - ' + ENGLISH[detail]
+    return ENGLISH.get(message, message)
 
 
 def translate_snapshot(snapshot, language):

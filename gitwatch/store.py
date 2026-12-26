@@ -105,10 +105,12 @@ class Store:
     def save_settings(self, value, db):
         db.execute('UPDATE settings SET value=? WHERE id=1', (json.dumps(value),))
 
-    def meta(self, key, default=None):
-        with self.transaction() as db:
-            row = db.execute('SELECT value FROM meta WHERE key=?', (key,)).fetchone()
-            return json.loads(row[0]) if row else default
+    def meta(self, key, default=None, db=None):
+        if db is None:
+            with self.transaction() as db:
+                return self.meta(key, default, db)
+        row = db.execute('SELECT value FROM meta WHERE key=?', (key,)).fetchone()
+        return json.loads(row[0]) if row else default
 
     def put_meta(self, key, value):
         with self.transaction() as db:

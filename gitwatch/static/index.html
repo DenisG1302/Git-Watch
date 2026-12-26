@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="description" content="Watch repositories on GitHub and git.gtahub.st with Telegram notifications." data-i18n-content="description">
+  <meta name="description" content="Monitor Git repositories across multiple hosts with Telegram notifications." data-i18n-content="description">
   <meta name="theme-color" content="#080910">
   <title>Git Watch · Repositories</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
@@ -74,9 +74,9 @@
           <label class="control select-field"><i class="icon list-filter"></i>
             <select id="repo-filter" data-i18n-aria-label="tracking">
               <option value="all" data-i18n="allModes">All modes</option>
-              <option value="releases" data-i18n="monitorReleases">Releases</option>
+              <option value="releases" data-i18n="versionFilter">Releases</option>
               <option value="commits" data-i18n="monitorCommits">Commits</option>
-              <option value="both" data-i18n="both">Commits and releases</option>
+              <option value="both" data-i18n="bothFilter">Commits and releases</option>
               <option value="installed" data-i18n="installed">Installed</option>
               <option value="unmarked" data-i18n="unmarked">Not marked</option>
               <option value="updates" data-i18n="updates">Update available</option>
@@ -110,7 +110,7 @@
           <label class="control select-field"><i class="icon list-filter"></i>
             <select id="event-filter" data-i18n-aria-label="allEvents">
               <option value="all" data-i18n="allEvents"></option>
-              <option value="releases" data-i18n="monitorReleases"></option>
+              <option value="releases" data-i18n="versionFilter"></option>
               <option value="commits" data-i18n="monitorCommits"></option>
               <option value="pending" data-i18n="pendingEvents"></option>
             </select>
@@ -139,8 +139,14 @@
         <button type="button" class="icon-button" data-close="repo-dialog" data-i18n-aria-label="close"><i class="icon x"></i></button>
       </header>
       <div class="dialog-body">
-        <label><span data-i18n="repositoryUrl"></span><input name="url" required autocomplete="off" maxlength="300" placeholder="https://git.gtahub.st/owner/repository" aria-describedby="private-hint"></label>
-        <p class="field-help" data-i18n="privateRepoHelp" id="private-hint"></p>
+        <label><span data-i18n="repositoryUrl"></span><input name="url" required autocomplete="off" maxlength="300" placeholder="https://gitlab.com/group/project" aria-describedby="private-hint"></label>
+        <div class="field-help" id="private-hint">
+          <span data-i18n="privateRepoHelp"></span>
+          <details id="host-guide">
+            <summary data-i18n="supportedHosts"></summary>
+            <ul id="host-list"></ul>
+          </details>
+        </div>
         <label><span data-i18n="trackingName"></span><small data-i18n="optional"></small>
           <input name="display_name" maxlength="80" autocomplete="off" data-i18n-placeholder="namePlaceholder" aria-describedby="name-hint">
         </label>

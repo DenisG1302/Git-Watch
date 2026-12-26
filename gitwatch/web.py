@@ -13,7 +13,7 @@ def create_app(directory=None, watcher=None):
     app.config.update(MAX_CONTENT_LENGTH=16384, TRUSTED_HOSTS=[h.strip() for h in hosts if h.strip()])
     watcher = watcher or Watcher(directory or os.getenv('GITWATCH_DATA', str(Path(__file__).resolve().parent.parent/'data')))
     app.extensions['watcher'] = watcher
-    avatars = AvatarCache()
+    avatars = AvatarCache(watcher)
 
     def language():
         return request.accept_languages.best_match(('en', 'ru'), default='ru')
@@ -85,10 +85,11 @@ def create_app(directory=None, watcher=None):
 
     @app.get('/api/avatars/<path:owner>')
     def avatar(owner):
-        if not visible_owner(watcher.store, owner):
+        name = visible_owner(watcher.store, owner)
+        if not name:
             return '', 404
         try:
-            image = avatars.get(owner)
+            image = avatars.get(owner, name)
         except BlockingIOError:
             return '', 503, {'Retry-After':'2'}
         if not image:
