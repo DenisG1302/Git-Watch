@@ -72,20 +72,6 @@
             <input id="repo-search" type="search" autocomplete="off" data-i18n-placeholder="search" data-i18n-aria-label="search">
             <kbd>/</kbd>
           </label>
-          <label class="control select-field"><i class="icon list-filter"></i>
-            <select id="repo-filter" data-i18n-aria-label="tracking">
-              <option value="all" data-i18n="allModes">All modes</option>
-              <option value="releases" data-i18n="versionFilter">Releases</option>
-              <option value="commits" data-i18n="monitorCommits">Commits</option>
-              <option value="both" data-i18n="bothFilter">Commits and releases</option>
-              <option value="installed" data-i18n="installed">Installed</option>
-              <option value="unmarked" data-i18n="unmarked">Not marked</option>
-              <option value="updates" data-i18n="updates">Update available</option>
-              <option value="paused" data-i18n="paused">Paused</option>
-              <option value="errors" data-i18n="needsAttention">Needs attention</option>
-            </select>
-            <i class="icon chevron-down"></i>
-          </label>
           <div class="switcher">
             <button type="button" data-view="cards" aria-pressed="true" data-i18n-title="cards" data-i18n-aria-label="cards"><i class="icon layout-dashboard"></i></button>
             <button type="button" data-view="rows" aria-pressed="false" data-i18n-title="rows" data-i18n-aria-label="rows"><i class="icon menu"></i></button>
@@ -158,7 +144,7 @@
           <label for="label-input"><span data-i18n="trackingLabels"></span><small data-i18n="optional"></small></label>
           <div class="label-entry">
             <div id="chosen-labels"></div>
-            <input id="label-input" autocomplete="off" enterkeyhint="done" data-i18n-placeholder="labelExample" aria-describedby="label-help label-error">
+            <input id="label-input" autocomplete="off" enterkeyhint="done" aria-describedby="label-help label-error">
             <button type="button" class="icon-button" id="add-label" data-i18n-aria-label="addLabel" data-i18n-title="addLabel"><i class="icon plus"></i></button>
           </div>
           <p class="field-help" id="label-help" data-i18n="labelHelp"></p>

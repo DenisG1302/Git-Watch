@@ -34,6 +34,11 @@ class TelegramLabelTests(unittest.TestCase):
     def add(self, name, *labels):
         return self.w.add_repo({'url':name, 'labels':list(labels), 'tracking':'commits'})['id']
 
+    def test_tags_page_contains_only_actual_monitors_and_labels(self):
+        rid = self.add('team/app', 'Сеть')
+        self.assertEqual(self.send('/tags'), f'<b>Теги отслеживаний</b>\n\n{rid}. team/app\n#Сеть')
+        self.assertIn('/tags номер =', self.send('/help'))
+
     def test_filter_sort_escape_and_reuse_site_labels(self):
         self.assertIn('🏷 Теги', sum(MAIN_KEYBOARD, []))
         self.assertIn('/tags', self.send('/help'))

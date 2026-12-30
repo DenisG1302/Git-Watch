@@ -39,21 +39,44 @@ const GitWatchLabels = (() => {
     return labels.some(label => selected.has(key(label)));
   }
 
-  // Group by the alphabetically first label irrespective of entry order.
-  // Keep unlabeled items last in either direction and preserve recency on ties.
-  function order(items, mode, locale) {
-    if (mode !== 'asc' && mode !== 'desc') return items;
-    const compare = comparator(locale);
-    const first = item => [...item.labels].sort(compare)[0];
-    const rows = items.map(item => ({item, label:first(item)}));
-    rows.sort((a,b) => {
-      if (!a.label || !b.label) return Number(!a.label) - Number(!b.label);
-      return (mode === 'asc' ? 1 : -1) * compare(a.label,b.label);
-    });
-    return rows.map(row => row.item);
+  // A monitor appears once, under its first matching label in locale order.
+  function groups(items, locale, selected = new Set()) {
+    const {options} = collect(items, locale);
+    const result = options.map(({id,label}) => ({id, label, items:[]}));
+    const ranks = new Map(result.map(({id},index) => [id, index]));
+    result.push({id:'', label:'', items:[]});
+    for (const item of items) {
+      const ids = item.labels.length ? item.labels.map(key) : [''];
+      const matches = selected.size ? ids.filter(id => selected.has(id)) : ids;
+      if (!matches.length) continue;
+      const first = Math.min(...matches.map(id => ranks.get(id) ?? options.length));
+      result[first].items.push(item);
+    }
+    return result.filter(group => group.items.length);
   }
 
-  return {clean,key,collect,merge,matches,order};
+  const storageKey = page => 'gitwatch.order.' + page;
+
+  function readOrder(storage, page) {
+    try {
+      const mode = storage?.getItem(storageKey(page));
+      return ['grouped','asc','desc'].includes(mode) ? 'grouped' : 'recent';
+    } catch {
+      return 'recent';
+    }
+  }
+
+  function writeOrder(storage, page, mode) {
+    if (!storage || (mode !== 'recent' && mode !== 'grouped')) return false;
+    try {
+      storage.setItem(storageKey(page), mode);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  return {clean,key,collect,merge,matches,groups,readOrder,writeOrder};
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = GitWatchLabels;

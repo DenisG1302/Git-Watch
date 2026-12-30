@@ -21,7 +21,7 @@ def _sort_key(repo):
 
 
 def _pages(repos):
-    # Reserve room for the heading, page links and examples. Telegram counts
+    # Reserve room for the heading and page links. Telegram counts
     # the visible text after parsing HTML, including both units of emoji.
     pages = [[]]
     available = 3400
@@ -90,10 +90,6 @@ def show_labels(watcher, settings, argument):
         for name, target in [('Назад', number - 1), ('Далее', number + 1)]:
             if 1 <= target <= len(pages):
                 lines.append(f'{name} · <code>/tags {target}:{suffix}</code>')
-        example = rows[0][0]['id']
-        lines.append('Фильтр · <code>/tags ВПН</code>\n'
-                     f'Заменить теги · <code>/tags {example} = ВПН, ГТА</code>\n'
-                     f'Снять все · <code>/tags {example} = -</code>')
     else:
         lines.append('Нет совпадений. Все отслеживания — /tags.' if label else 'Добавь репозиторий через /add.')
     watcher._send(settings, '\n\n'.join(lines), keyboard=keyboard)

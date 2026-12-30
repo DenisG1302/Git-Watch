@@ -83,22 +83,17 @@ for(const [page,section] of [['overview','#overview-page'],['activity','#activit
   options.setAttribute('role','group');
   options.dataset.i18nAriaLabel='labelFilters';
   const sort=document.createElement('label');
-  sort.className='label-sort select-field';
-  sort.dataset.i18nTitle='labelOrderHint';
+  sort.className='label-sort';
+  const recent=page==='activity'?'eventDate':'addedDate';
   sort.innerHTML='<select data-i18n-aria-label="labelSort">'
-    +'<option value="recent" data-i18n="recentFirst"></option>'
-    +'<option value="asc" data-i18n="labelAsc"></option>'
-    +'<option value="desc" data-i18n="labelDesc"></option></select>'+icon('chevron-down');
+    +'<option value="recent" data-i18n="'+recent+'"></option>'
+    +'<option value="grouped" data-i18n="groupByTag"></option></select>';
   bar.append(options,sort);
   const select=$('select',sort);
-  const preference='gitwatch.order.'+page;
-  try{
-    const saved=preferenceStorage?.getItem(preference);
-    if(saved==='asc'||saved==='desc')select.value=saved;
-  }catch{}
+  select.value=labels.readOrder(preferenceStorage,page);
   pageLabels[page]={bar,options,select,selected:new Set(),signature:''};
   select.addEventListener('change',()=>{
-    try{preferenceStorage?.setItem(preference,select.value);}catch{}
+    if(!labels.writeOrder(preferenceStorage,page,select.value))toast(t('sessionOnly'));
     filterPage();
   });
 }
@@ -252,7 +247,6 @@ function repoMarkup(repo){
     +'<div class="more"><button class="icon-button" data-action="more" data-id="'+id+'" aria-expanded="false" aria-controls="options-'+id+'" aria-label="'+esc(t('actions',label))+'">'+icon('ellipsis')+'</button>'
     +'<div class="options" id="options-'+id+'" hidden>'
     +'<button data-action="edit" data-id="'+id+'">'+icon('pencil')+t('edit')+'</button>'
-    +'<button data-action="labels" data-id="'+id+'">'+icon('tag')+t('trackingLabels')+'</button>'
     +'<a href="'+esc(repo.url)+'" target="_blank" rel="noopener noreferrer">'+icon(hostOf(repo)==='github.com'?'github':'globe')+t('onHost',{host:sourceOf(repo)})+'</a>'
     +'<button class="danger" data-action="delete" data-id="'+id+'">'+icon('trash-2')+t('remove')+'</button></div></div>'
     +'<div class="repo-meta">'+repoInfo(repo)+'</div>'
@@ -399,41 +393,56 @@ function expandEvent(button){
   button.setAttribute('aria-expanded',String(expanded));
   button.textContent=t(expanded?'showLess':'showMore');
 }
-function matchesRepo(repo,filter){
-  switch(filter){
-    case 'paused': return !repo.enabled;
-    case 'errors': return !!repo.last_error;
-    case 'installed': return hasVersion(repo)&&repo.installed;
-    case 'unmarked': return hasVersion(repo)&&!repo.installed;
-    case 'updates': return hasVersion(repo)&&!repo.installed&&!!repo.installed_tag;
-    default: return repo.tracking===filter||repo.tracking==='both';
+function arrangeItems(list,nodes,visible,grouped,selected){
+  const headings=new Map([...list.querySelectorAll('.tag-heading')].map(node=>[node.dataset.group,node]));
+  const groups=grouped?labels.groups(visible,i18n.locale,selected):[{items:visible}];
+  let index=0;
+  function place(node){
+    if(node!==list.children[index])list.insertBefore(node,list.children[index]||null);
+    index++;
   }
+  for(const {id,label,items} of groups){
+    if(grouped){
+      let heading=headings.get(id);
+      if(!heading){
+        heading=document.createElement('h2');
+        heading.className='tag-heading';
+        heading.dataset.group=id;
+        heading.innerHTML=icon('tag')+'<bdi></bdi><small></small>';
+      }
+      headings.delete(id);
+      const title=$('bdi',heading),count=$('small',heading);
+      const name=label||t('noLabels');
+      if(title.textContent!==name)title.textContent=name;
+      if(count.textContent!==String(items.length))count.textContent=items.length;
+      place(heading);
+    }
+    for(const item of items)place(nodes.get(String(item.id)));
+  }
+  for(const heading of headings.values())heading.remove();
 }
 function filterPage(){
   if(!state)return;
   const activity=currentPage()==='activity';
   const query=$(activity?'#event-search':'#repo-search').value.normalize('NFC').trim().toLowerCase();
-  const filter=$(activity?'#event-filter':'#repo-filter').value;
+  const filter=activity?$('#event-filter').value:'all';
   const items=activity?state.events:state.repos;
   const list=$(activity?'#events-list':'#repo-list');
-  const {selected,select}=renderLabelBar(items);
-  const nodes=new Map([...list.children].map(node=>[activity?node.dataset.event:node.dataset.repo,node]));
-  const ordered=labels.order(items,select.value,i18n.locale);
+  const {bar,selected,select}=renderLabelBar(items);
+  const nodes=new Map([...list.querySelectorAll('article')].map(node=>[activity?node.dataset.event:node.dataset.repo,node]));
   const focus=list.contains(document.activeElement)?document.activeElement:null;
-  let count=0;
-  ordered.forEach((item,index)=>{
+  const visible=[];
+  for(const item of items){
     const node=nodes.get(String(item.id));
-    if(node!==list.children[index])list.insertBefore(node,list.children[index]);
     const matchesText=!query||[sourceOf(item),item.full_name,item.display_name,item.latest_tag,item.installed_tag,item.tag,item.branch,item.summary,...item.labels.map(label=>'#'+label)].some(v=>v?.toLowerCase().includes(query));
-    const matchesFilter=filter==='all'||(activity?
-      (filter==='pending'?item.delivery==='pending':isRelease(item)===(filter==='releases')):
-      matchesRepo(item,filter));
+    const matchesFilter=filter==='all'||(filter==='pending'?item.delivery==='pending':isRelease(item)===(filter==='releases'));
     node.hidden=!matchesText||!matchesFilter||!labels.matches(item.labels,selected);
-    if(!node.hidden)count++;
+    if(!node.hidden)visible.push(item);
     for(const chip of node.querySelectorAll('.item-labels button'))chip.setAttribute('aria-pressed',String(selected.has(chip.dataset.label)));
-  });
+  }
+  arrangeItems(list,nodes,visible,!bar.hidden&&select.value==='grouped',selected);
   if(focus&&document.activeElement!==focus)focus.focus({preventScroll:true});
-  $('#no-results').hidden=!items.length||count>0;
+  $('#no-results').hidden=!items.length||visible.length>0;
 }
 function switchPage(animate=false){
   closeMenu();
@@ -636,14 +645,15 @@ document.addEventListener('click',async event=>{
   if(action==='more'){toggleMenu(button);return;}
   if(action==='expand'){expandEvent(button);return;}
   if(action==='reset'){
-    const toolbar=$('.toolbar',$(currentPage()==='activity'?'#activity-page':'#overview-page'));
+    const activity=currentPage()==='activity';
+    const search=$(activity?'#event-search':'#repo-search');
     pageLabels[currentPage()].selected.clear();
-    $('input',toolbar).value='';$('select',toolbar).value='all';filterPage();$('input',toolbar).focus();return;
+    if(activity)$('#event-filter').value='all';
+    search.value='';filterPage();search.focus();return;
   }
   if(action==='telegram'||action==='github'){openSettings(action);return;}
   if(activeMenu)closeMenu(true);
   if(action==='add'){openRepo();return;}if(action==='settings'){openSettings();return;}if(action==='edit'&&repo){openRepo(repo);return;}
-  if(action==='labels'&&repo){openRepo(repo);labelInput.focus();return;}
   if(action==='delete'&&repo){deleteId=repo.id;$('#confirm-text').textContent=t('confirmRemoveBody',{name:canonical(repo)});errorIn($('#confirm-form'),null);$('#confirm-dialog').showModal();return;}
   const started=performance.now();
   if(action==='installed'&&repo){

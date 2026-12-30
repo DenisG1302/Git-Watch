@@ -589,19 +589,22 @@ dialog input:not([type=checkbox]):focus,dialog select:focus,.search-field:focus-
   .repo-row { --pad: 17px }
   nav { gap: 22px; margin-left: 32px }
   .topbar-actions { gap: 10px }
-  .toolbar { display: grid; grid-template-columns: minmax(0,1fr) auto auto }
+  #activity-page .toolbar { display: grid; grid-template-columns: minmax(0,1fr) auto auto }
   .search-field { width: 100%; max-width: none; min-width: 0 }
-  .toolbar .button { grid-row: 2; grid-column: span 2; width: 100% }
-  .toolbar #check-all { grid-column: 1 }
+  .search-field kbd { display: none }
   #activity-note { font-size: 12px }
   .stats { font-size: 13px; gap: 15px }
   .stats>div+div::before { margin-right: 7px }
   .stats>div { gap: 6px }
 }
 @media (max-width: 790px) {
+  #overview-page .toolbar { display: grid; grid-template-columns: 40% minmax(0,1fr) auto }
+  #overview-page .search-field { grid-column: 1/3 }
+  #overview-page .primary { grid-column: 2/-1 }
+  #check-all { width: 100% }
   .tg-shortcut { padding: 8px; position: relative; border-color: transparent; background: none }
   .tg-shortcut .telegram { width: 20px; height: 20px }
-  .tg-shortcut span:not(.dot),.divider,kbd { display: none }
+  .tg-shortcut span:not(.dot),.divider { display: none }
   .tg-shortcut .dot { position: absolute; right: 4px; top: 5px; outline: 2px solid #131320 }
   .topbar-inner { height: 67px }
   .brand { font-size: 20px }
@@ -673,14 +676,7 @@ dialog input:not([type=checkbox]):focus,dialog select:focus,.search-field:focus-
   footer { margin-top: 18px; flex-wrap: wrap; font-size: 11px }
 }
 @media (max-width: 560px) {
-  .toolbar { grid-template-columns: minmax(0,1fr) 140px }
-  #overview-page .toolbar { grid-template-columns: 39% minmax(0,1fr) auto auto }
-  #overview-page .search-field { grid-column: 1/3 }
-  #overview-page .primary { grid-column: 2/-1 }
-  #overview-page .control select { width: 41px; padding: 0; color: transparent }
-  #overview-page .control .chevron-down { display: none }
-  #overview-page .control .list-filter { left: 12px }
-  #overview-page .control:has(option:not([value=all]):checked) { background: #37304f; border-color: var(--lavender) }
+  #activity-page .toolbar { grid-template-columns: minmax(0,1fr) 140px }
   #activity-page .control select { width: 100%; padding-inline: 30px 25px; font-size: 12px }
   #activity-page .list-filter { left: 8px; width: 15px }
   #activity-page .chevron-down { right: 7px }
@@ -721,7 +717,6 @@ dialog input:not([type=checkbox]):focus,dialog select:focus,.search-field:focus-
   #activity-page .toolbar { grid-template-columns: minmax(0,1fr) }
   #activity-page .control { grid-column: 1 }
   #activity-page .control select { max-width: none }
-  #overview-page .toolbar { grid-template-columns: 38% minmax(0,1fr) auto auto }
   .toolbar .button { white-space: normal }
 }
 /* Custom monitor tags */
@@ -736,19 +731,55 @@ dialog input:not([type=checkbox]):focus,dialog select:focus,.search-field:focus-
   padding: 4px; margin: -4px; flex-wrap: wrap;
   max-height: 132px; overflow-y: auto; scrollbar-color: #555472 transparent; scrollbar-width: thin;
 }
-.label-options button,.label-sort {
+.label-options button,.label-sort select {
   display: inline-flex; align-items: center; gap: 7px; color: #b7b9cd;
   border-radius: 10px; min-height: 32px; font-size: 13px; font-weight: 640;
 }
-.label-options button { background-color: #141521e8; border: 1px solid var(--line); padding: 5px 11px; max-width: 100% }
-.label-options button:hover,.label-sort:hover { color: white; background: #222334 }
+.label-options button,.label-sort select { background-color: #141521e8; border: 1px solid var(--line); padding: 5px 11px; max-width: 100% }
+.label-options button:hover,.label-sort select:hover { color: white; background: #222334 }
 .label-options button[aria-pressed=true] { color: #dfd6ff; border-color: #beafff77; background: #302943 }
 .label-options small { font-size: 11px; color: inherit; opacity: .8; font-variant-numeric: tabular-nums }
-.label-sort { align-self: flex-start; position: relative; flex: none; background: #0e0f19ac }
-.label-sort select { padding: 5px 28px 5px 10px; field-sizing: content; font-weight: inherit }
-.label-sort:focus-within { outline: 2px solid #d3c8ff }
-.label-sort:has(option:not([value=recent]):checked) { color: var(--lavender) }
-.label-sort .chevron-down { width: 15px; height: 15px; right: 7px }
+.label-sort { align-self: flex-start; flex: none; max-width: 100% }
+.label-sort select { color: #deddec; transition: background .2s, border-color .2s }
+.label-sort select:has([value=grouped]:checked) { color: #d7ceff; border-color: #beafff61 }
+@supports (appearance: base-select) {
+  .label-sort select,.label-sort select::picker(select) { appearance: base-select }
+  .label-sort select { gap: 9px; white-space: nowrap }
+  .label-sort select:open { border-color: #beafff99; background: #21212f; box-shadow: 0 0 0 3px #ab93ff18 }
+  .label-sort select::picker(select) {
+    inset-inline: auto anchor(right);
+    margin-block: 6px; padding: 5px; width: max-content; min-width: anchor-size(width);
+    max-width: calc(100vw - 28px); border: 1px solid #ffffff24; border-radius: 14px;
+    color: var(--text); background: linear-gradient(135deg,#212134,#191925);
+    box-shadow: inset 0 1px #ffffff08,0 16px 40px #0009;
+  }
+  .label-sort select::before,.label-sort select::picker-icon,
+  .label-sort option::before,.label-sort option::checkmark {
+    content: ""; flex: none; width: 16px; height: 16px;
+    background: currentColor; mask: center / contain no-repeat url(icons/clock-3.svg);
+  }
+  .label-sort select:has([value=grouped]:checked)::before,.label-sort option[value=grouped]::before { mask-image: url(icons/tag.svg) }
+  .label-sort select::picker-icon {
+    mask-image: url(icons/chevron-down.svg); width: 15px; height: 15px;
+    color: var(--muted); margin-left: 4px; transition: transform .2s var(--ease);
+  }
+  .label-sort select:open::picker-icon { transform: rotate(180deg) }
+  .label-sort option { padding: 11px 12px; gap: 10px; border-radius: 9px; background: none; color: #e6e5f4; font-weight: 630 }
+  .label-sort option:checked { color: #d5c9ff; background: #ab93ff22 }
+  .label-sort option:hover,.label-sort option:focus-visible { background: #ffffff10; outline-offset: -2px }
+  .label-sort option::checkmark { order: 1; margin-left: auto; mask-image: url(icons/check.svg) }
+  .label-sort option:not(:checked)::after { content: ""; width: 16px; margin-left: auto }
+}
+.tag-heading {
+  grid-column: 1/-1; display: flex; align-items: center; gap: 9px; min-width: 0;
+  color: #e6e2fc; font-size: 16px; letter-spacing: -.015em;
+}
+.tag-heading:not(:first-child) { margin-top: 12px }
+.tag-heading .icon { color: var(--lavender); width: 16px; height: 16px }
+.tag-heading[data-group=""] .icon { display: none }
+.tag-heading bdi { overflow-wrap: anywhere }
+.tag-heading small { font-size: 12px; font-weight: 650; color: var(--muted); background: #ffffff0d; padding: 2px 8px; border-radius: 7px }
+.tag-heading::after { content: ""; height: 1px; flex: 1; background: linear-gradient(90deg, #beafff30, #beafff08); margin-left: 4px }
 .item-labels,#suggested-labels { flex-wrap: wrap }
 .item-labels { margin-top: 13px }
 .item-labels ~ .repo-meta { margin-top: 12px }
@@ -790,7 +821,7 @@ dialog input:not([type=checkbox]):focus,dialog select:focus,.search-field:focus-
 @media (max-width: 700px) {
   .label-bar { margin: -3px 0 14px; flex-wrap: wrap; gap: 9px }
   .label-sort { margin-left: auto }
-  .label-options button,.label-sort { font-size: 12px; min-height: 34px }
+  .label-options button,.label-sort select { font-size: 12px; min-height: 34px }
   .label-chip { min-height: 29px }
   .compact .item-labels { grid-column: 1/-1; grid-row: 2; margin: 0 }
   .compact .item-labels ~ .repo-bottom { grid-row: 3 }

@@ -22,7 +22,7 @@ Track commits and releases on GitHub, GitLab, GitFlic, GitVerse, Codeberg, Gitea
 | Releases | Stable versions by default, optional pre-releases, release notes and download links |
 | Installed version | Mark or unmark a release on the dashboard, in a Telegram notification or with `/versions`. A new release shows the version you last marked. |
 | Persistent history | SQLite storage, a 90-day event history and a queue that survives restarts |
-| Tracking tags | Add up to 10 tags per monitor. Filter and sort repositories or activity by tag. Use `/tags` in Telegram. |
+| Tracking tags | Add up to 10 tags per monitor. Filter or group repositories and activity by tag. Your browser remembers each view. Use `/tags` in Telegram. |
 | Tracking names | Use the project name or a custom name on the dashboard and in Telegram |
 | Desktop and phone | Responsive dashboard, manual checks, pause controls and optional Telegram proxy |
 

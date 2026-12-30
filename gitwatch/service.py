@@ -564,7 +564,11 @@ class Watcher:
         if command == '/start':
             self.repo_dialogue.clear()
         if command in ('/start','/help'):
-            self._send(settings,'<b>Git Watch</b>\nЛичный чат привязан. Доступ разрешён только тебе.\n\n/add — добавить репозиторий\n/tags — назначить теги или отфильтровать отслеживания\n/versions — отметить установленные версии\n/status — состояние репозиториев\n/check — проверить сейчас\n/repos — список репозиториев\n/cancel — отменить добавление\n\nМожно просто прислать ссылку на репозиторий. Список площадок — /hosts. Незавершённое добавление продолжается командой /add.',keyboard=self.repo_dialogue.keyboard(settings))
+            self._send(settings,'<b>Git Watch</b>\nЛичный чат привязан. Доступ разрешён только тебе.\n\n/add — добавить репозиторий\n/tags — теги отслеживаний\n'
+                       '<code>/tags тег</code> — отфильтровать\n'
+                       '<code>/tags номер = теги через запятую</code> — заменить теги\n'
+                       '<code>/tags номер = -</code> — снять все теги\n'
+                       '/versions — отметить установленные версии\n/status — состояние репозиториев\n/check — проверить сейчас\n/repos — список репозиториев\n/cancel — отменить добавление\n\nМожно просто прислать ссылку на репозиторий. Список площадок — /hosts. Незавершённое добавление продолжается командой /add.',keyboard=self.repo_dialogue.keyboard(settings))
         elif command == '/tags' or text == '🏷 Теги':
             parts = text.split(maxsplit=1)
             show_labels(self, settings, parts[1] if command == '/tags' and len(parts) == 2 else '')
