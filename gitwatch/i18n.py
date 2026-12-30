@@ -1,6 +1,10 @@
 """Translate server-generated dashboard errors without changing stored/user content."""
 
 ENGLISH = {
+    'Укажи теги списком.': 'Provide a list of tags.',
+    'Теги не могут содержать запятые, переносы строк или управляющие символы.': 'Tags cannot contain commas, line breaks or control characters.',
+    'Укажи от 1 до 32 символов в каждом теге.': 'Use 1 to 32 characters per tag.',
+    'Можно добавить до 10 тегов на одно отслеживание.': 'You can add up to 10 tags per monitor.',
     'Нет доступа к релизам. Для отслеживания веток выбери «Только коммиты».': 'Release access denied. Select "Commits only" to track branches.',
     'Сервер вернул некорректный ответ.': 'The server returned an invalid response.',
     'Репозиторий или ветка не найдены или закрыты для публичного доступа.': 'The repository or branch was not found or is not public.',

@@ -211,8 +211,8 @@ class PublicHostIntegrationTests(unittest.TestCase):
         self.w.github.get.assert_not_called()
 
     def test_rate_limit_blocks_only_the_origin_even_for_the_same_adapter(self):
-        blocked = self.w.add_repo({'url':'codeberg.org/team/project'})['id']
-        other = self.w.add_repo({'url':'gitea.com/team/project'})['id']
+        blocked = self.w.add_repo({'url':'codeberg.org/team/project', 'tracking':'commits'})['id']
+        other = self.w.add_repo({'url':'gitea.com/team/project', 'tracking':'commits'})['id']
         self.response.status_code = 429
         self.response.headers = {'Retry-After':'120'}
         self.w.check_repo(blocked)
@@ -268,7 +268,7 @@ class PublicHostIntegrationTests(unittest.TestCase):
 
     def test_incomplete_gitverse_advertisement_does_not_announce_branch_deletions(self):
         self.response.content = advertisement()
-        rid = self.w.add_repo({'url':GITVERSE})['id']
+        rid = self.w.add_repo({'url':GITVERSE, 'tracking':'commits'})['id']
         self.w.check_repo(rid)
         heads = self.w.store.repo(rid)['heads']
         self.assertEqual(json.loads(heads), {'main':OLD, 'feature/тест':NEW})

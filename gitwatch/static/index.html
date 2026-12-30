@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/i18n.js" defer></script>
   <script src="/static/branch-loader.js" defer></script>
+  <script src="/static/labels.js" defer></script>
   <script src="/static/app.js" defer></script>
   <script src="/static/sky.js" defer></script>
 </head>
@@ -92,6 +93,7 @@
           <button class="button secondary" id="check-all" data-action="check-all" disabled><i class="icon refresh-cw"></i><span data-i18n="checkAll">Check all</span></button>
           <button class="button primary" data-action="add"><i class="icon plus"></i><span data-i18n="addRepository">Add repository</span></button>
         </div>
+        <div class="label-bar" hidden></div>
         <div id="repo-list" class="repo-list" aria-busy="true">
           <div class="loading" data-i18n="waiting">Waiting for data…</div>
         </div>
@@ -118,6 +120,7 @@
           </label>
           <span id="activity-note" data-i18n="historyLimit"></span>
         </div>
+        <div class="label-bar" hidden></div>
         <div id="events-list"></div>
         <div class="empty" id="empty-events" hidden>
           <i class="icon history"></i><h2 data-i18n="emptyEventsTitle"></h2><p data-i18n="historyLocal"></p>
@@ -151,11 +154,22 @@
           <input name="display_name" maxlength="80" autocomplete="off" data-i18n-placeholder="namePlaceholder" aria-describedby="name-hint">
         </label>
         <p class="field-help" data-i18n="nameHelp" id="name-hint"></p>
+        <div class="label-editor">
+          <label for="label-input"><span data-i18n="trackingLabels"></span><small data-i18n="optional"></small></label>
+          <div class="label-entry">
+            <div id="chosen-labels"></div>
+            <input id="label-input" autocomplete="off" enterkeyhint="done" data-i18n-placeholder="labelExample" aria-describedby="label-help label-error">
+            <button type="button" class="icon-button" id="add-label" data-i18n-aria-label="addLabel" data-i18n-title="addLabel"><i class="icon plus"></i></button>
+          </div>
+          <p class="field-help" id="label-help" data-i18n="labelHelp"></p>
+          <p class="label-error" id="label-error" role="alert" hidden></p>
+          <div id="suggested-labels"></div>
+        </div>
         <div class="form-grid">
           <label><span data-i18n="tracking"></span>
             <select name="tracking">
               <option value="commits" data-i18n="commitsOnly">Commits only</option>
-              <option value="releases" data-i18n="releasesOnly">Releases only</option>
+              <option value="releases" selected data-i18n="releasesOnly">Releases only</option>
               <option value="both" data-i18n="both">Commits and releases</option>
             </select>
           </label>

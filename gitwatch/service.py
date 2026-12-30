@@ -17,7 +17,9 @@ from .gitlab import GitLab
 from .gitflic import GitFlic
 from .gitverse import GitVerse
 from .sourcehut import SourceHut
+from .labels import validate_labels
 from .store import Store
+from .telegram_labels import label_text, show_labels
 from .telegram_repos import MAIN_KEYBOARD, RepositoryDialogue
 from .telegram_versions import VersionDialogue
 
@@ -96,8 +98,10 @@ class Watcher:
             for key in ('latest_release', 'installed_release', 'installed_key'):
                 del repo[key]
         events = self.store.events()
+        labels_by_id = {repo['id']:repo['labels'] for repo in repos}
         for event in events:
             event['downloads'] = json.loads(event['downloads'])
+            event['labels'] = labels_by_id.get(event.get('repo_id'), [])
         with self.store.transaction() as db:
             pending = db.execute("SELECT count(*) FROM events WHERE delivery='pending'").fetchone()[0]
             recent = db.execute('SELECT count(*) FROM events WHERE created>?', (time.time()-86400,)).fetchone()[0]
@@ -155,6 +159,7 @@ class Watcher:
 
     def add_repo(self, body):
         display_name = validate_display_name(body.get('display_name', ''))
+        labels = validate_labels(body.get('labels', []))
         tracking, prereleases = tracking_options(body)
         name, mode, branch, interval = validate_repo(body)
         with self.store.transaction() as db:
@@ -168,9 +173,9 @@ class Watcher:
         try:
             with self.store.transaction() as db:
                 cursor = db.execute("""INSERT INTO repos
-                    (full_name,display_name,url,description,mode,branch,interval_minutes,tracking,include_prereleases)
-                    VALUES (?,?,?,?,?,?,?,?,?)""",
-                    (canonical,display_name,repo_url(canonical),str(meta.get('description') or '')[:500],
+                    (full_name,display_name,labels,url,description,mode,branch,interval_minutes,tracking,include_prereleases)
+                    VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                    (canonical,display_name,json.dumps(labels),repo_url(canonical),str(meta.get('description') or '')[:500],
                      mode,branch,interval,tracking,prereleases))
                 repo_id = cursor.lastrowid
         except sqlite3.IntegrityError:
@@ -186,19 +191,22 @@ class Watcher:
             if body.get('revision') != old['revision']:
                 raise InputError('Настройки уже изменились. Обнови страницу и повтори.')
             display_name = validate_display_name(body.get('display_name', old['display_name']))
+            labels = validate_labels(body.get('labels', old['labels']))
             tracking, prereleases = tracking_options(body, old)
             _, mode, branch, interval = validate_repo({**old, **body, 'url':old['url']})
             enabled = body.get('enabled', bool(old['enabled']))
             if type(enabled) is not bool:
                 raise InputError('Некорректное состояние мониторинга.')
-            # A label edit does not need a poll or a new baseline.
-            if display_name != old['display_name'] and (
+            # Editing a name or labels does not need a poll or a new baseline.
+            if (
                 mode, branch, interval, enabled, tracking, prereleases
             ) == (
                 old['mode'], old['branch'], old['interval_minutes'], old['enabled'],
                 old['tracking'], old['include_prereleases']
             ):
-                db.execute('UPDATE repos SET display_name=?,revision=revision+1 WHERE id=?', (display_name,repo_id))
+                if display_name != old['display_name'] or labels != old['labels']:
+                    db.execute('UPDATE repos SET display_name=?,labels=?,revision=revision+1 WHERE id=?',
+                               (display_name,json.dumps(labels),repo_id))
                 return
             reset = (mode != old['mode'] or branch != old['branch']
                      or tracking == 'releases' or old['tracking'] == 'releases')
@@ -216,11 +224,11 @@ class Watcher:
             clear_latest = reset_releases or prereleases != old['include_prereleases']
             db.execute("""UPDATE repos SET mode=?,branch=?,interval_minutes=?,enabled=?,heads=?,initialized=?,
                 tracking=?,include_prereleases=?,releases_initialized=?,latest_tag=?,next_check=?,last_error=?,
-                display_name=?,latest_release=?,release_key=?,revision=revision+1 WHERE id=?""",
+                display_name=?,labels=?,latest_release=?,release_key=?,revision=revision+1 WHERE id=?""",
                 (mode,branch,interval,enabled,'{}' if reset else old['heads'],0 if reset else old['initialized'],
                  tracking,prereleases,0 if reset_releases else old['releases_initialized'],
                  '' if clear_latest else old['latest_tag'],
-                 time.time(),'' if reset or changed else old['last_error'],display_name,
+                 time.time(),'' if reset or changed else old['last_error'],display_name,json.dumps(labels),
                  '' if clear_latest else old['latest_release'],'' if clear_latest else old['release_key'],repo_id))
         self.wake.set()
 
@@ -438,7 +446,7 @@ class Watcher:
                 if changed:
                     current.update(chat_id=0,binding_after=int(time.time()),offset=0,generation=current['generation']+1)
                     db.execute("UPDATE events SET delivery='skipped',error='Получатель Telegram изменён.' WHERE delivery='pending'")
-                    db.execute("DELETE FROM meta WHERE key='telegram_add_repo'")
+                    db.execute("DELETE FROM meta WHERE key IN ('telegram_add_repo','telegram_label_page')")
                 self.store.save_settings(current,db)
             self.store.put_meta('tg_poll',{})
             self.store.put_meta('tg_send',{})
@@ -449,7 +457,7 @@ class Watcher:
             current.update(telegram_token='',username='',bot_username='',chat_id=0,offset=0,generation=current['generation']+1,revision=current['revision']+1)
             self.store.save_settings(current,db)
             db.execute("UPDATE events SET delivery='skipped',error='Telegram отключён.' WHERE delivery='pending'")
-            db.execute("DELETE FROM meta WHERE key='telegram_add_repo'")
+            db.execute("DELETE FROM meta WHERE key IN ('telegram_add_repo','telegram_label_page')")
         self.store.put_meta('tg_poll',{})
         self.store.put_meta('tg_send',{})
 
@@ -556,7 +564,10 @@ class Watcher:
         if command == '/start':
             self.repo_dialogue.clear()
         if command in ('/start','/help'):
-            self._send(settings,'<b>Git Watch</b>\nЛичный чат привязан. Доступ разрешён только тебе.\n\n/add — добавить репозиторий\n/versions — отметить установленные версии\n/status — состояние репозиториев\n/check — проверить сейчас\n/repos — список репозиториев\n/cancel — отменить добавление\n\nМожно просто прислать ссылку на репозиторий. Список площадок — /hosts. Незавершённое добавление продолжается командой /add.',keyboard=self.repo_dialogue.keyboard(settings))
+            self._send(settings,'<b>Git Watch</b>\nЛичный чат привязан. Доступ разрешён только тебе.\n\n/add — добавить репозиторий\n/tags — назначить теги или отфильтровать отслеживания\n/versions — отметить установленные версии\n/status — состояние репозиториев\n/check — проверить сейчас\n/repos — список репозиториев\n/cancel — отменить добавление\n\nМожно просто прислать ссылку на репозиторий. Список площадок — /hosts. Незавершённое добавление продолжается командой /add.',keyboard=self.repo_dialogue.keyboard(settings))
+        elif command == '/tags' or text == '🏷 Теги':
+            parts = text.split(maxsplit=1)
+            show_labels(self, settings, parts[1] if command == '/tags' and len(parts) == 2 else '')
         elif command == '/hosts':
             lines = ['<b>Поддерживаемые площадки</b>', '']
             for host, (label, kind) in HOSTS.items():
@@ -584,6 +595,8 @@ class Watcher:
                     scope += ' + бета'
                 host = host_label(repo['full_name'])
                 line = f"{repo_title(repo)} · {host} · {scope} · {state} · {repo['interval_minutes']} мин"
+                if repo['labels']:
+                    line += ' · ' + label_text(repo['labels'])
                 remaining -= len(line.encode('utf-16-le')) // 2 + 1
                 if index == 20 or remaining < 0:
                     lines.append('Остальные репозитории доступны на сайте.')
@@ -593,7 +606,7 @@ class Watcher:
                 lines.append('Нажми «➕ Добавить репозиторий» или отправь /add, чтобы начать наблюдение.')
             self._send(settings,'\n'.join(lines),keyboard=self.repo_dialogue.keyboard(settings))
         elif text:
-            self._send(settings,'Доступные команды: /add, /hosts, /versions, /status, /repos, /check, /cancel. Для продолжения добавления отправь /add.',keyboard=self.repo_dialogue.keyboard(settings))
+            self._send(settings,'Доступные команды: /add, /hosts, /tags, /versions, /status, /repos, /check, /cancel. Для продолжения добавления отправь /add.',keyboard=self.repo_dialogue.keyboard(settings))
         return True
 
     def deliver_once(self):
@@ -611,8 +624,14 @@ class Watcher:
                 if event['generation'] != settings['generation']:
                     db.execute("UPDATE events SET delivery='skipped',error='Получатель Telegram изменён.' WHERE id=?",(event['id'],))
                     return
+                repo = self.store.repo(event['repo_id'], db)
+            text = event_text(event)
+            if repo and repo['labels']:
+                tagged = text + '\n' + html.escape(label_text(repo['labels']))
+                if len(html.unescape(re.sub('<[^>]+>', '', tagged)).encode('utf-16-le')) <= 8192:
+                    text = tagged
             try:
-                self._send(settings,event_text(event),inline=self.versions.event_keyboard(event,settings))
+                self._send(settings,text,inline=self.versions.event_keyboard(event,settings))
             except RemoteError as exc:
                 with self.store.transaction() as db:
                     retry = max(exc.retry_at,time.time()+min(3600,15*2**min(event['attempts'],8)))

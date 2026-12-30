@@ -724,6 +724,78 @@ dialog input:not([type=checkbox]):focus,dialog select:focus,.search-field:focus-
   #overview-page .toolbar { grid-template-columns: 38% minmax(0,1fr) auto auto }
   .toolbar .button { white-space: normal }
 }
+/* Custom monitor tags */
+.label-bar,.label-options,.item-labels,.label-chip,.label-entry,#suggested-labels {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+}
+.label-bar { margin: -9px 0 16px; gap: 15px; justify-content: space-between }
+.label-options {
+  padding: 4px; margin: -4px; flex-wrap: wrap;
+  max-height: 132px; overflow-y: auto; scrollbar-color: #555472 transparent; scrollbar-width: thin;
+}
+.label-options button,.label-sort {
+  display: inline-flex; align-items: center; gap: 7px; color: #b7b9cd;
+  border-radius: 10px; min-height: 32px; font-size: 13px; font-weight: 640;
+}
+.label-options button { background-color: #141521e8; border: 1px solid var(--line); padding: 5px 11px; max-width: 100% }
+.label-options button:hover,.label-sort:hover { color: white; background: #222334 }
+.label-options button[aria-pressed=true] { color: #dfd6ff; border-color: #beafff77; background: #302943 }
+.label-options small { font-size: 11px; color: inherit; opacity: .8; font-variant-numeric: tabular-nums }
+.label-sort { align-self: flex-start; position: relative; flex: none; background: #0e0f19ac }
+.label-sort select { padding: 5px 28px 5px 10px; field-sizing: content; font-weight: inherit }
+.label-sort:focus-within { outline: 2px solid #d3c8ff }
+.label-sort:has(option:not([value=recent]):checked) { color: var(--lavender) }
+.label-sort .chevron-down { width: 15px; height: 15px; right: 7px }
+.item-labels,#suggested-labels { flex-wrap: wrap }
+.item-labels { margin-top: 13px }
+.item-labels ~ .repo-meta { margin-top: 12px }
+.event-row .item-labels { margin-block: 9px }
+.label-chip {
+  --ink: #c5b6ff;
+  display: inline-flex; max-width: 100%; padding: 3px 9px; gap: 4px;
+  color: var(--ink); background: color-mix(in srgb, var(--ink) 9%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ink) 19%, transparent);
+  border-radius: 7px; font-size: 12px; line-height: 1.45; font-weight: 680;
+}
+.label-chip.hue-1 { --ink: #7ce0d2 }
+.label-chip.hue-2 { --ink: #95c7ff }
+.label-chip.hue-3 { --ink: #ffb79b }
+.label-chip.hue-4 { --ink: #edaad2 }
+.label-chip.hue-5 { --ink: #b7df8c }
+.label-chip::before { content: "#"; opacity: .72 }
+.label-chip .x { width: 14px; height: 14px; margin-left: 3px }
+.label-chip bdi,.label-options bdi { min-width: 0; overflow-wrap: anywhere }
+.label-chip:hover,.label-chip[aria-pressed=true] {
+  border-color: var(--ink); background: color-mix(in srgb, var(--ink) 16%, transparent);
+}
+.label-entry {
+  position: relative; border-radius: 10px; margin: 7px 0; padding: 5px 42px 5px 10px;
+  border: 1px solid #ffffff20; background: #0c0d16; flex-wrap: wrap;
+}
+.label-entry:focus-within { border-color: #b59cfc; box-shadow: 0 0 0 3px #ab93ff20 }
+#chosen-labels { display: contents }
+#label-input { flex: 1 1 86px; width: auto; height: 31px; border: none; box-shadow: none; padding: 0 2px; margin: 0 }
+#add-label { position: absolute; bottom: 5px; right: 5px; color: var(--lavender); width: 31px; height: 31px; background: #beafff14; margin-left: auto }
+#add-label:hover { background: #beafff35 }
+.label-error { margin-top: 5px; font-size: 12px; color: var(--coral) }
+#suggested-labels:not(:empty) { margin-top: 10px }
+@media (min-width: 930px) {
+  .compact .item-labels { grid-column: 1/-1; grid-row: 2; margin: 9px 40px 0 54px }
+  .compact .item-labels ~ .repo-meta { margin: 0 }
+  .compact .item-labels ~ .repo-message { grid-row: 3 }
+}
+@media (max-width: 700px) {
+  .label-bar { margin: -3px 0 14px; flex-wrap: wrap; gap: 9px }
+  .label-sort { margin-left: auto }
+  .label-options button,.label-sort { font-size: 12px; min-height: 34px }
+  .label-chip { min-height: 29px }
+  .compact .item-labels { grid-column: 1/-1; grid-row: 2; margin: 0 }
+  .compact .item-labels ~ .repo-bottom { grid-row: 3 }
+  .compact .item-labels ~ .repo-meta .repo-sources { grid-column: 1; grid-row: 3 }
+}
 @media (prefers-reduced-motion: reduce) {
   *,*::before,*::after,dialog::backdrop {
     animation: none !important;

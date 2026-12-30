@@ -74,6 +74,136 @@ const currentPage=()=>location.hash==='#activity'?'activity':'overview';
 let view='cards',lastEvents='',lastLanguage='',activeMenu=null;
 try{if(preferenceStorage?.getItem('gitwatch.view')==='rows')view='rows';}catch{}
 
+const labels=GitWatchLabels;
+const pageLabels={};
+for(const [page,section] of [['overview','#overview-page'],['activity','#activity-page']]){
+  const bar=$('.label-bar',$(section));
+  const options=document.createElement('div');
+  options.className='label-options';
+  options.setAttribute('role','group');
+  options.dataset.i18nAriaLabel='labelFilters';
+  const sort=document.createElement('label');
+  sort.className='label-sort select-field';
+  sort.dataset.i18nTitle='labelOrderHint';
+  sort.innerHTML='<select data-i18n-aria-label="labelSort">'
+    +'<option value="recent" data-i18n="recentFirst"></option>'
+    +'<option value="asc" data-i18n="labelAsc"></option>'
+    +'<option value="desc" data-i18n="labelDesc"></option></select>'+icon('chevron-down');
+  bar.append(options,sort);
+  const select=$('select',sort);
+  const preference='gitwatch.order.'+page;
+  try{
+    const saved=preferenceStorage?.getItem(preference);
+    if(saved==='asc'||saved==='desc')select.value=saved;
+  }catch{}
+  pageLabels[page]={bar,options,select,selected:new Set(),signature:''};
+  select.addEventListener('change',()=>{
+    try{preferenceStorage?.setItem(preference,select.value);}catch{}
+    filterPage();
+  });
+}
+
+function labelChip(label,action,title){
+  const key=labels.key(label);
+  let hue=0;
+  for(const char of key)hue=(hue*31+char.codePointAt(0))%6;
+  return '<button type="button" class="label-chip hue-'+hue+'" data-label-action="'+action
+    +'" data-label="'+esc(key)+'" aria-label="'+esc(title)+'" title="'+esc(title)+'">'
+    +'<bdi>'+esc(label)+'</bdi>'+(action==='remove'?icon('x'):'')+'</button>';
+}
+function itemLabels(item){
+  if(!item.labels.length)return '';
+  return '<div class="item-labels">'+item.labels.map(label=>labelChip(label,'filter',t('filterLabel',{label}))).join('')+'</div>';
+}
+function renderLabelBar(items){
+  const current=pageLabels[currentPage()];
+  const {bar,options,selected}=current;
+  const {options:available,untagged}=labels.collect(items,i18n.locale);
+  bar.hidden=!available.length;
+  const signature=JSON.stringify([i18n.language,available,untagged]);
+  if(signature!==current.signature){
+    const valid=new Set(available.map(entry=>entry.id));
+    if(untagged&&available.length)valid.add('');
+    for(const key of selected)if(!valid.has(key))selected.delete(key);
+    const focused=options.contains(document.activeElement)?document.activeElement.dataset.label:undefined;
+    const choice=(id,label,count)=>'<button type="button" data-label-action="filter" data-label="'+esc(id)+'">'
+      +'<bdi>'+esc(label)+'</bdi><small>'+count+'</small></button>';
+    options.innerHTML='<button type="button" data-label-action="all">'+t('allLabels')+'</button>'
+      +available.map(({id,label,count})=>choice(id,label,count)).join('')
+      +(untagged?choice('',t('noLabels'),untagged):'');
+    current.signature=signature;
+    if(focused!==undefined)([...options.children].find(el=>el.dataset.label===focused)||options.firstChild).focus({preventScroll:true});
+  }
+  for(const button of options.children){
+    button.setAttribute('aria-pressed',String(button.dataset.label===undefined?!selected.size:selected.has(button.dataset.label)));
+  }
+  return current;
+}
+
+// A pending final tag is submitted even when the user skips Enter.
+const labelInput=$('#label-input');
+let draftLabels=[];
+function labelError(message=''){
+  $('#label-error').hidden=!message;
+  $('#label-error').textContent=message;
+  labelInput.setAttribute('aria-invalid',String(!!message));
+}
+function suggestLabels(){
+  const query=labels.key(labels.clean(labelInput.value.split(',').at(-1)));
+  const chosen=new Set(draftLabels.map(labels.key));
+  const available=labels.collect(state?.repos||[],i18n.locale).options
+    .filter(({id})=>!chosen.has(id)&&id.includes(query)).slice(0,8);
+  $('#suggested-labels').innerHTML=chosen.size>=10?'':available.map(({label})=>labelChip(label,'add',label)).join('');
+}
+function renderDraft(){
+  $('#chosen-labels').innerHTML=draftLabels.map(label=>labelChip(label,'remove',t('removeLabel',{label}))).join('');
+  suggestLabels();
+}
+function acceptLabels(input=labelInput.value){
+  try{draftLabels=labels.merge(draftLabels,input);}
+  catch(error){
+    labelError(t(error.message));labelInput.focus();return false;
+  }
+  labelError();labelInput.value='';renderDraft();return true;
+}
+labelInput.addEventListener('input',()=>{
+  labelError();
+  if(labelInput.value.endsWith(','))acceptLabels();
+  else suggestLabels();
+});
+labelInput.addEventListener('keydown',event=>{
+  if(event.isComposing)return;
+  if(event.key==='Enter'||event.key===','){
+    event.preventDefault();acceptLabels();
+  }
+  if(event.key==='Backspace'&&!event.repeat&&!labelInput.value&&draftLabels.length){
+    draftLabels.pop();labelError();renderDraft();
+  }
+});
+$('#add-label').addEventListener('click',()=>{acceptLabels();labelInput.focus();});
+document.addEventListener('click',event=>{
+  const button=event.target.closest('button[data-label-action]');
+  if(!button||button.disabled)return;
+  const action=button.dataset.labelAction,id=button.dataset.label;
+  if(action==='add'||action==='remove'){
+    if(action==='remove'){
+      draftLabels=draftLabels.filter(label=>labels.key(label)!==id);
+      labelError();renderDraft();
+    }else{
+      const parts=labelInput.value.split(',');
+      parts[parts.length-1]=button.textContent;
+      acceptLabels(parts.join(','));
+    }
+    labelInput.focus();
+    return;
+  }
+  const {selected}=pageLabels[currentPage()];
+  if(action==='all')selected.clear();
+  else if(selected.has(id))selected.delete(id);
+  else selected.add(id);
+  filterPage();
+});
+
 const hasVersion=repo=>repo.tracking!=='commits'&&!!repo.release_key&&!!repo.latest_tag;
 function versionControl(repo){
   if(!hasVersion(repo))return '';
@@ -118,10 +248,11 @@ function repoMarkup(repo){
   const id=repo.id, label={name:canonical(repo)};
   const toggle=repo.enabled?'pause':'resume';
   return '<div class="repo-top">'+avatar(repo)
-    +'<div class="repo-identity">'+repoHeading(repo)+'</div></div>'
+    +'<div class="repo-identity">'+repoHeading(repo)+'</div></div>'+itemLabels(repo)
     +'<div class="more"><button class="icon-button" data-action="more" data-id="'+id+'" aria-expanded="false" aria-controls="options-'+id+'" aria-label="'+esc(t('actions',label))+'">'+icon('ellipsis')+'</button>'
     +'<div class="options" id="options-'+id+'" hidden>'
     +'<button data-action="edit" data-id="'+id+'">'+icon('pencil')+t('edit')+'</button>'
+    +'<button data-action="labels" data-id="'+id+'">'+icon('tag')+t('trackingLabels')+'</button>'
     +'<a href="'+esc(repo.url)+'" target="_blank" rel="noopener noreferrer">'+icon(hostOf(repo)==='github.com'?'github':'globe')+t('onHost',{host:sourceOf(repo)})+'</a>'
     +'<button class="danger" data-action="delete" data-id="'+id+'">'+icon('trash-2')+t('remove')+'</button></div></div>'
     +'<div class="repo-meta">'+repoInfo(repo)+'</div>'
@@ -154,7 +285,7 @@ function eventRow(event){
   }
   if(event.error)details+='<div class="repo-message">'+esc(event.error)+'</div>';
   return '<article class="event-row" data-event="'+event.id+'">'+avatar(event)
-    +'<div class="event-content">'+repoHeading(event)
+    +'<div class="event-content">'+repoHeading(event)+itemLabels(event)
     +details+'</div><div class="event-time"><time>'+shortTime(event.created)+'</time><span class="delivery '+delivery[1]+'">'
     +(event.delivery==='sent'?icon('check-check'):'')+(delivery[0]?esc(t(delivery[0])):'—')+'</span></div></article>';
 }
@@ -221,7 +352,7 @@ function renderRepos(){
       revealObserver?.observe(node);
     }
     available.delete(id);
-    const signature=JSON.stringify([i18n.language,repo.revision,repo.full_name,repo.display_name,repo.latest_tag,repo.release_key,repo.enabled,repo.tracking,repo.initialized,repo.last_error,Object.keys(repo.heads||{})]);
+    const signature=JSON.stringify([i18n.language,repo.revision,repo.labels,repo.full_name,repo.display_name,repo.latest_tag,repo.release_key,repo.enabled,repo.tracking,repo.initialized,repo.last_error,Object.keys(repo.heads||{})]);
     const installation=JSON.stringify([repo.installed,repo.installed_tag]);
     if(node.renderKey!==signature){
       const focused=node.contains(document.activeElement)?document.activeElement.dataset.action:null;
@@ -281,19 +412,27 @@ function matchesRepo(repo,filter){
 function filterPage(){
   if(!state)return;
   const activity=currentPage()==='activity';
-  const query=$(activity?'#event-search':'#repo-search').value.trim().toLowerCase();
+  const query=$(activity?'#event-search':'#repo-search').value.normalize('NFC').trim().toLowerCase();
   const filter=$(activity?'#event-filter':'#repo-filter').value;
   const items=activity?state.events:state.repos;
-  const children=$(activity?'#events-list':'#repo-list').children;
+  const list=$(activity?'#events-list':'#repo-list');
+  const {selected,select}=renderLabelBar(items);
+  const nodes=new Map([...list.children].map(node=>[activity?node.dataset.event:node.dataset.repo,node]));
+  const ordered=labels.order(items,select.value,i18n.locale);
+  const focus=list.contains(document.activeElement)?document.activeElement:null;
   let count=0;
-  items.forEach((item,index)=>{
-    const matchesText=!query||[sourceOf(item),item.full_name,item.display_name,item.latest_tag,item.installed_tag,item.tag,item.branch,item.summary].some(v=>v?.toLowerCase().includes(query));
+  ordered.forEach((item,index)=>{
+    const node=nodes.get(String(item.id));
+    if(node!==list.children[index])list.insertBefore(node,list.children[index]);
+    const matchesText=!query||[sourceOf(item),item.full_name,item.display_name,item.latest_tag,item.installed_tag,item.tag,item.branch,item.summary,...item.labels.map(label=>'#'+label)].some(v=>v?.toLowerCase().includes(query));
     const matchesFilter=filter==='all'||(activity?
       (filter==='pending'?item.delivery==='pending':isRelease(item)===(filter==='releases')):
       matchesRepo(item,filter));
-    children[index].hidden=!matchesText||!matchesFilter;
-    if(!children[index].hidden)count++;
+    node.hidden=!matchesText||!matchesFilter||!labels.matches(item.labels,selected);
+    if(!node.hidden)count++;
+    for(const chip of node.querySelectorAll('.item-labels button'))chip.setAttribute('aria-pressed',String(selected.has(chip.dataset.label)));
   });
+  if(focus&&document.activeElement!==focus)focus.focus({preventScroll:true});
   $('#no-results').hidden=!items.length||count>0;
 }
 function switchPage(animate=false){
@@ -462,7 +601,9 @@ function openRepo(repo=null){
   const form=$('#repo-form');form.reset();editingRepo=repo?{...repo}:null;errorIn(form,null);
   $('#repo-dialog-title').textContent=repo?t('repoEdit'):t('repoAdd');
   form.elements.url.disabled=!!repo;form.elements.url.value=repo?.url||'';form.elements.mode.value=repo?.mode||'all';branchWanted=repo?.branch||'';form.elements.interval_minutes.value=repo?.interval_minutes||5;
-  form.elements.tracking.value=repo?.tracking||'commits';
+  form.elements.tracking.value=repo?.tracking||'releases';
+  draftLabels=[...(repo?.labels||[])];
+  labelError();renderDraft();
   form.elements.display_name.value=repo?.display_name||'';
   $('#private-hint').hidden=!!repo;
   $('#host-guide').open=false;
@@ -496,11 +637,13 @@ document.addEventListener('click',async event=>{
   if(action==='expand'){expandEvent(button);return;}
   if(action==='reset'){
     const toolbar=$('.toolbar',$(currentPage()==='activity'?'#activity-page':'#overview-page'));
+    pageLabels[currentPage()].selected.clear();
     $('input',toolbar).value='';$('select',toolbar).value='all';filterPage();$('input',toolbar).focus();return;
   }
   if(action==='telegram'||action==='github'){openSettings(action);return;}
   if(activeMenu)closeMenu(true);
   if(action==='add'){openRepo();return;}if(action==='settings'){openSettings();return;}if(action==='edit'&&repo){openRepo(repo);return;}
+  if(action==='labels'&&repo){openRepo(repo);labelInput.focus();return;}
   if(action==='delete'&&repo){deleteId=repo.id;$('#confirm-text').textContent=t('confirmRemoveBody',{name:canonical(repo)});errorIn($('#confirm-form'),null);$('#confirm-dialog').showModal();return;}
   const started=performance.now();
   if(action==='installed'&&repo){
@@ -538,10 +681,11 @@ $('#repo-dialog').addEventListener('close',()=>{clearTimeout(branchTimer);branch
 $('#repo-form').addEventListener('submit',async event=>{
   event.preventDefault();
   const form=event.currentTarget,fields=form.elements;
+  if(repoSaving||!acceptLabels())return;
   repoSaving=true;
   await submit(form,async()=>{
     const tracking=fields.tracking.value;
-    const data={tracking,display_name:fields.display_name.value.trim(),include_prereleases:tracking!=='commits'&&fields.include_prereleases.checked,
+    const data={tracking,labels:draftLabels,display_name:fields.display_name.value.trim(),include_prereleases:tracking!=='commits'&&fields.include_prereleases.checked,
       interval_minutes:Number(fields.interval_minutes.value)};
     if(tracking!=='releases'){
       data.mode=fields.mode.value;
@@ -576,6 +720,7 @@ function settingsNotes(){
 function translatePage(){
   document.documentElement.lang=i18n.language;document.title=t('title');i18n.apply(document);
   $('#language-select').value=i18n.language;
+  if($('#repo-dialog').open)renderDraft();
   switchPage();document.dispatchEvent(new Event('languagechange'));
   $('#repo-dialog-title').textContent=t(editingRepo?'repoEdit':'repoAdd');
   const deleting=state?.repos.find(repo=>repo.id===deleteId);

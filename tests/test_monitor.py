@@ -34,7 +34,7 @@ class MonitorTests(unittest.TestCase):
         return self.w.store.settings()
 
     def add(self, **values):
-        return self.w.add_repo({'url':'https://github.com/owner/project','interval_minutes':5,**values})['id']
+        return self.w.add_repo({'url':'https://github.com/owner/project','tracking':'commits','interval_minutes':5,**values})['id']
 
     def check(self, repo_id, heads):
         self.w.github.heads.return_value = heads

@@ -68,7 +68,7 @@ def validate_display_name(value):
 
 def tracking_options(body, previous=None):
     previous = previous or {}
-    tracking = body.get('tracking', previous.get('tracking', 'commits'))
+    tracking = body.get('tracking', previous.get('tracking', 'releases'))
     prereleases = body.get('include_prereleases', bool(previous.get('include_prereleases')))
     if tracking not in ('commits', 'releases', 'both'):
         raise InputError('Выбери коммиты, релизы или оба варианта.')

@@ -6,9 +6,9 @@ import time
 from .clients import InputError, RemoteError, parse_repo, repo_title, validate_repo
 from .hosts import repo_url, uses_tags
 
-MAIN_KEYBOARD = [['➕ Добавить репозиторий'], ['📦 Версии', '📊 Статус'], ['↻ Проверить']]
-MODE_KEYBOARD = [['Только коммиты', 'Только релизы'], ['Коммиты и релизы'], ['Отмена']]
-TAG_KEYBOARD = [['Только коммиты', 'Только теги'], ['Коммиты и теги'], ['Отмена']]
+MAIN_KEYBOARD = [['➕ Добавить репозиторий'], ['📦 Версии', '📊 Статус'], ['🏷 Теги', '↻ Проверить']]
+MODE_KEYBOARD = [['Только релизы', 'Только коммиты'], ['Коммиты и релизы'], ['Отмена']]
+TAG_KEYBOARD = [['Только теги', 'Только коммиты'], ['Коммиты и теги'], ['Отмена']]
 BRANCH_MODE_KEYBOARD = [['Все ветки', 'Основная ветка'], ['Выбрать ветку'], ['Отмена']]
 RELEASE_KEYBOARD = [['Только стабильные'], ['Включить предварительные'], ['Отмена']]
 INTERVAL_KEYBOARD = [['1 мин', '5 мин', '15 мин'], ['30 мин', '60 мин'], ['Отмена']]
@@ -90,15 +90,16 @@ class RepositoryDialogue:
             branch_prompt = 'Список веток пока недоступен. Нажми «↻ Обновить ветки», чтобы повторить загрузку.'
         messages = {
             'url': '<b>Добавить репозиторий</b>\nПришли ссылку на проект GitHub, GitLab, GitFlic или другой площадки из /hosts. Для GitHub достаточно <code>owner/repo</code>.',
-            'mode': f'<b>{name}</b>\nЧто отслеживать?',
+            'mode': f'<b>{name}</b>\nЧто отслеживать? По умолчанию — только релизы.',
             'branches': f'<b>{name}</b>\nКакие ветки проверять?',
             'prereleases': f'<b>{name}</b>\nПрисылать предварительные релизы (например, бета и RC)?',
             'branch': f'<b>{name}</b>\n{branch_prompt}',
             'interval': f'<b>{name}</b>\nКак часто проверять? Выбери интервал или пришли целое число минут от 1 до 1440.',
         }
         if flow.get('full_name') and uses_tags(flow['full_name']):
-            messages['mode'] = f'<b>{name}</b>\nЗдесь доступны коммиты и теги. Что отслеживать?'
+            messages['mode'] = f'<b>{name}</b>\nЧто отслеживать? По умолчанию — только теги версий.'
             messages['prereleases'] = f'<b>{name}</b>\nПрисылать теги предварительных версий (бета, RC)?'
+        messages['mode'] += '\nДля этого режима можно сразу прислать интервал в минутах.'
         text = (html.escape(error) + '\n\n' if error else '') + messages[flow['stage']]
         text += '\n\n/cancel — отменить добавление'
         self.w._send(settings, text, keyboard=self.keyboard(settings))
@@ -151,6 +152,9 @@ class RepositoryDialogue:
             return False
         completed_reply = None
         try:
+            interval = re.fullmatch(r'([0-9]{1,4})(?:\s*мин(?:\.|ут(?:а|ы)?)?)?', text.lower())
+            if flow['stage'] == 'mode' and interval:
+                flow.update(stage='interval', tracking='releases', include_prereleases=False, mode='all', branch='')
             if flow['stage'] == 'url':
                 self.accept_url(flow, text)
             elif flow['stage'] == 'prereleases':
@@ -198,10 +202,9 @@ class RepositoryDialogue:
                     flow.update(branch=branch, stage='interval')
                 self.save(flow)
             elif flow['stage'] == 'interval':
-                match = re.fullmatch(r'([0-9]{1,4})(?:\s*мин(?:\.|ут(?:а|ы)?)?)?', text.lower())
-                if not match or not 1 <= int(match[1]) <= 1440:
+                if not interval or not 1 <= int(interval[1]) <= 1440:
                     raise InputError('Пришли целое число минут от 1 до 1440, например 5, или выбери кнопку.')
-                minutes = int(match[1])
+                minutes = int(interval[1])
                 result = self.w.add_repo({'url':flow['url'], 'mode':flow['mode'],
                                           'tracking':flow.get('tracking', 'commits'),
                                           'include_prereleases':flow.get('include_prereleases', False),
@@ -215,7 +218,8 @@ class RepositoryDialogue:
                     scope += ('\nТеги: ' if uses_tags(repo['full_name']) else '\nРелизы: ') + ('включая предварительные' if repo['include_prereleases'] else 'только стабильные')
                 completed_reply = ('<b>Репозиторий добавлен</b>\n' + html.escape(repo_title(repo))
                     + scope + f'\nИнтервал: {minutes} мин'
-                    + '\n\nУже доступен на сайте. Первый опрос запомнит текущее состояние; затем начнут приходить новые изменения.')
+                    + '\n\nПервый опрос запомнит текущее состояние. Затем начнут приходить новые изменения.'
+                    + '\nНазначить свои теги — /tags.')
         except (InputError, RemoteError) as exc:
             # Keep the current step so an invalid value or temporary outage can be retried.
             self.prompt(settings, flow, str(exc))

@@ -22,6 +22,7 @@ Track commits and releases on GitHub, GitLab, GitFlic, GitVerse, Codeberg, Gitea
 | Releases | Stable versions by default, optional pre-releases, release notes and download links |
 | Installed version | Mark or unmark a release on the dashboard, in a Telegram notification or with `/versions`. A new release shows the version you last marked. |
 | Persistent history | SQLite storage, a 90-day event history and a queue that survives restarts |
+| Tracking tags | Add up to 10 tags per monitor. Filter and sort repositories or activity by tag. Use `/tags` in Telegram. |
 | Tracking names | Use the project name or a custom name on the dashboard and in Telegram |
 | Desktop and phone | Responsive dashboard, manual checks, pause controls and optional Telegram proxy |
 
@@ -54,7 +55,7 @@ The dashboard starts in your browser's language (English or Russian). Your selec
 
 1. In **Settings**, enter a dedicated [BotFather](https://t.me/BotFather) bot token and your Telegram username. Save, then send `/start` to your bot.
 2. For private GitHub repositories or a higher GitHub request limit, add a GitHub token. A fine-grained token needs **Contents: Read-only** for the selected repositories.
-3. Click **Add repository** or send `/add` to the bot. Paste a repository URL and choose what to watch and how often. Use **Releases only** to skip pushes. The first check saves existing versions silently.
+3. Click **Add repository** or send `/add` to the bot. Paste a repository URL and choose what to watch and how often. New monitors default to stable releases only, or version tags on Bitbucket and SourceHut. The first check saves existing versions silently.
 
 Open **Supported hosts** in the form or send `/hosts` to see all 20 sites. Paste a public URL such as `https://gitlab.com/group/subgroup/repo` or `https://gitflic.ru/project/owner/repo`. The shortcut `owner/repo` and private access are specific to GitHub.
 

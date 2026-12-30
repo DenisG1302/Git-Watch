@@ -52,6 +52,20 @@ class ReleaseTests(unittest.TestCase):
         self.w.check_repo(self.repo_id)
         return self.w.snapshot()['repos'][0]
 
+    def test_new_monitor_defaults_to_stable_releases_and_edits_keep_selected_mode(self):
+        response = self.client.post('/api/repos', headers=self.headers,
+                                    json={'url':'owner/project', 'labels':['VPN']})
+        self.assertEqual(response.status_code, 201)
+        self.repo_id = response.json['id']
+        repo = self.poll(version(1), version(2, True))
+        self.assertEqual(repo['tracking'], 'releases')
+        self.assertFalse(repo['include_prereleases'])
+        self.assertEqual(repo['latest_tag'], 'v1')
+        self.gh.heads.assert_not_called()
+        self.update(tracking='commits')
+        self.update(labels=['GTA'])
+        self.assertEqual(self.w.store.repo(self.repo_id)['tracking'], 'commits')
+
     def test_existing_database_migrates_without_changing_monitors_or_queue(self):
         with tempfile.TemporaryDirectory() as old:
             with closing(sqlite3.connect(Path(old)/'gitwatch.sqlite3')) as db:

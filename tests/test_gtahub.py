@@ -139,7 +139,7 @@ class GtaHubTests(unittest.TestCase):
         self.api.get = Mock(side_effect=[META,[branch('main',OLD)], [{'name':'main','commit':{}}],
             [branch('main',NEW)], {'commit':{'message':'Update\nbody','author':{'name':'Dev'}}},
             {'total_commits':3}, []])
-        rid = self.w.add_repo({'url':URL})['id']
+        rid = self.w.add_repo({'url':URL, 'tracking':'commits'})['id']
         for _ in range(2):
             self.w.check_repo(rid)
         self.assertTrue(self.w.store.repo(rid)['last_error'])
@@ -195,8 +195,8 @@ class GtaHubTests(unittest.TestCase):
     def test_rate_limits_are_separate_and_manual_checks_obey_them(self):
         self.w.store.put_meta('github', {'retry_at':time.time()+300})
         self.api.metadata = Mock(return_value=META)
-        gh = self.w.add_repo({'url':'team/project'})['id']
-        gta = self.w.add_repo({'url':URL})['id']
+        gh = self.w.add_repo({'url':'team/project', 'tracking':'commits'})['id']
+        gta = self.w.add_repo({'url':URL, 'tracking':'commits'})['id']
         self.w.request_check()
         with patch('gitwatch.clients.requests.Session') as factory:
             get = factory.return_value.__enter__.return_value.get

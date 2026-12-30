@@ -54,6 +54,7 @@ class Store:
             for table, additions in {
                 'repos': {
                     'display_name': "TEXT NOT NULL DEFAULT ''",
+                    'labels': "TEXT NOT NULL DEFAULT '[]'",
                     'tracking': "TEXT NOT NULL DEFAULT 'commits'",
                     'include_prereleases': 'INTEGER NOT NULL DEFAULT 0',
                     'releases_initialized': 'INTEGER NOT NULL DEFAULT 0',
@@ -116,14 +117,20 @@ class Store:
         with self.transaction() as db:
             db.execute('INSERT INTO meta VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', (key, json.dumps(value)))
 
+    @staticmethod
+    def _repo(row):
+        repo = dict(row)
+        repo['labels'] = json.loads(repo['labels'])
+        return repo
+
     def repos(self):
         with self.transaction() as db:
-            return [dict(row) for row in db.execute('SELECT * FROM repos ORDER BY id DESC')]
+            return [self._repo(row) for row in db.execute('SELECT * FROM repos ORDER BY id DESC')]
 
     def repo(self, repo_id, db=None):
         if db is not None:
             row = db.execute('SELECT * FROM repos WHERE id=?', (repo_id,)).fetchone()
-            return dict(row) if row else None
+            return self._repo(row) if row else None
         with self.transaction() as db:
             return self.repo(repo_id, db)
 
